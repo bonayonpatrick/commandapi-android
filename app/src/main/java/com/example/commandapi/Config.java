@@ -12,7 +12,7 @@ final class Config {
     static final int SOCKET_TIMEOUT_MS = 15000;  // longest a client may stay silent before it is dropped
     static final int MAX_COMMAND_BYTES = 4096;
     static final int REQUEST_LINE_TIMEOUT_MS = 10000;  // the whole command line must arrive within this time
-    static final int UPLOAD_TIMEOUT_MS = 120000;       // an audio_play upload must finish within this time
+    static final int UPLOAD_TIMEOUT_MS = 120000;       // an audio_upload / upload_file transfer must finish within this time
     static final long MAX_UPLOAD_BYTES = 32L * 1024 * 1024;
     static final int BUFFER_SIZE = 64 * 1024;
 

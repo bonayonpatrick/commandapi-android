@@ -11,6 +11,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import io.socket.client.IO;
 import io.socket.client.Socket;
@@ -33,9 +37,21 @@ final class SocketIoSession {
     private final CommandHandler handler;
     private final Listener listener;
     private final String deviceId;
-    private final FileTransfer fileTransfer = new FileTransfer();
+    private final String token; // the relay's password, read once: a new one restarts the session
+    private final FileTransfer fileTransfer;
     private final String url;
-    private Socket socket;
+    private volatile Socket socket;
+
+    /**
+     * Commands run here, one at a time and in order, never on the Socket.IO event thread. That thread is the one that actually sends
+     * everything the app emits: while a command (a file transfer, a recording) blocks it, the progress events pile up unsent and
+     * all arrive at once when the command ends.
+     */
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "SocketIoCommands");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     SocketIoSession(Context context, CommandHandler handler, Listener listener, String deviceId) {
         this.context = context;
@@ -43,6 +59,8 @@ final class SocketIoSession {
         this.listener = listener;
         this.deviceId = deviceId;
         this.url = Settings.socketIoUrl(context); // read once: a new address restarts the session
+        this.token = Settings.authToken(context);
+        this.fileTransfer = new FileTransfer(token);
     }
 
     void start() throws URISyntaxException {
@@ -50,6 +68,9 @@ final class SocketIoSession {
         IO.Options options = new IO.Options();
         options.callFactory = client;
         options.webSocketFactory = client;
+        if (!token.isEmpty()) { // "Authorization: Bearer <token>" on the polling requests and on the WebSocket handshake
+            options.extraHeaders = Collections.singletonMap("Authorization", Collections.singletonList("Bearer " + token));
+        }
         socket = IO.socket(url, options);
 
         socket.on(Socket.EVENT_CONNECT, args -> {
@@ -65,13 +86,21 @@ final class SocketIoSession {
             Log.e(TAG, "Connect error", args.length > 0 && args[0] instanceof Exception ? (Exception) args[0] : null);
             listener.onStatus("Connection error — retrying...");
         });
-        socket.on("response", this::onMessage);
+        socket.on("response", args -> {
+            try {
+                worker.execute(() -> onMessage(args));
+            } catch (RejectedExecutionException e) {
+                Log.w(TAG, "Session stopped, command dropped");
+            }
+        });
         socket.connect();
     }
 
     /** Releases the camera/audio resources (via handler) the same way the TCP transport does when it stops. */
     void stop() {
-        if (socket != null) { socket.off(); socket.disconnect(); socket.close(); socket = null; }
+        worker.shutdownNow(); // interrupts a command that is still running
+        Socket s = socket;
+        if (s != null) { s.off(); s.disconnect(); s.close(); socket = null; }
         handler.release();
     }
 
@@ -107,10 +136,11 @@ final class SocketIoSession {
         }
     }
 
-    /** Runs one command through CommandHandler, downloading the audio first for audio_play (there is no live connection to stream it from). */
+    /** Runs one command through CommandHandler, downloading the file first for audio_upload and upload_file (there is no live connection to stream it from). */
     private JSONObject runCommand(JSONObject command) throws Exception {
         try (CommandHandler.AwakeLock ignored = handler.keepAwake()) {
-            if (!"audio_play".equals(command.optString("command"))) return handler.execute(command, new ByteArrayInputStream(new byte[0]));
+            String name = command.optString("command");
+            if (!"audio_upload".equals(name) && !"upload_file".equals(name)) return handler.execute(command, new ByteArrayInputStream(new byte[0]));
 
             String filename = command.getString("filename");
             File staging = handler.cacheFile(filename + ".download");
@@ -127,19 +157,22 @@ final class SocketIoSession {
     private void uploadFileIfAny(JSONObject body) throws IOException {
         String filename = body.optString("filename");
         if (filename.isEmpty()) return;
-        File file = handler.cacheFile(filename);
-        if (file != null) fileTransfer.upload(deviceId, socket, url + "/upload", file);
+        String path = body.optString("path"); // request_file reports the real location, anywhere on the phone
+        File file = path.isEmpty() ? handler.cacheFile(filename) : new File(path);
+        if (file != null && file.isFile()) fileTransfer.upload(deviceId, socket, url + "/upload", file);
     }
 
     private void emitChat(JSONObject body) throws Exception {
-        if (socket == null || !socket.connected()) return;
-        socket.emit("chat", body.put("sender", deviceId));
+        Socket s = socket;
+        if (s == null || !s.connected()) return;
+        s.emit("chat", body.put("sender", deviceId));
     }
 
     private void emitError(String message) {
-        if (socket == null) return;
+        Socket s = socket;
+        if (s == null) return;
         try {
-            socket.emit("error", new JSONObject().put("success", false).put("message", message).put("sender", deviceId));
+            s.emit("error", new JSONObject().put("success", false).put("message", message).put("sender", deviceId));
         } catch (Exception ignored) { }
     }
 }

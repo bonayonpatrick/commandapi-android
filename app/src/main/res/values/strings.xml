@@ -10,4 +10,11 @@
     <string name="socket_io_url_save">Save server URL</string>
     <string name="socket_io_url_saved">Server URL saved</string>
     <string name="socket_io_url_invalid">Must start with http:// or https://</string>
+    <string name="auth_token_hint">Password (token) of the Socket.IO server. It is sent as Authorization: Bearer ... Leave empty if the server has no password.</string>
+    <string name="auth_token_field_hint">Server token</string>
+    <string name="auth_token_save">Save token</string>
+    <string name="auth_token_saved">Token saved</string>
+    <string name="auth_token_saved_http">Token saved, but the server address starts with http://, so the token is sent unencrypted. Use https://</string>
+    <string name="auth_token_cleared">Token cleared</string>
+    <string name="auth_token_invalid">Only visible characters, no spaces or line breaks</string>
 </resources>

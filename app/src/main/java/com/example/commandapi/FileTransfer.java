@@ -33,11 +33,21 @@ final class FileTransfer {
             .readTimeout(60, TimeUnit.SECONDS))
             .build();
 
+    private final String token; // the relay's password; empty means none
+
+    FileTransfer(String token) { this.token = token; }
+
+    private Request.Builder request(String url) {
+        Request.Builder builder = new Request.Builder().url(url);
+        if (!token.isEmpty()) builder.header("Authorization", "Bearer " + token);
+        return builder;
+    }
+
     void upload(String deviceId, Socket socket, String url, File file) throws IOException {
         RequestBody fileBody = new ProgressRequestBody(deviceId, socket, file);
         MultipartBody body = new MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("file", file.getName(), fileBody).build();
-        Request request = new Request.Builder().url(url).post(body).build();
+        Request request = request(url).post(body).build();
 
         Log.i(TAG, "Uploading " + file.getName());
         try (Response response = client.newCall(request).execute()) {
@@ -46,7 +56,7 @@ final class FileTransfer {
     }
 
     void download(String deviceId, Socket socket, String url, String savePath) throws IOException {
-        Request request = new Request.Builder().url(url).get().build();
+        Request request = request(url).get().build();
         Log.i(TAG, "Downloading " + url);
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) throw new IOException("Download failed: HTTP " + response.code());

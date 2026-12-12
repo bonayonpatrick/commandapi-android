@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * One TCP client, one request per connection: a JSON line, e.g. {"command":"torch","state":true}, answered by one JSON object.
- * audio_play is followed by the raw audio. request_file is answered with a status byte (1 found, 0 not found) and the raw file.
+ * audio_upload and upload_file are followed by the raw file. request_file is answered with a status byte (1 found, 0 not found) and the raw file.
  */
 final class TcpSession {
 
@@ -56,7 +56,7 @@ final class TcpSession {
                 return;
             }
 
-            if (cmd.getString("command").equals("request_file")) sendFile(s, out, cmd.getString("filename"));
+            if (cmd.getString("command").equals("request_file")) sendFile(s, out, CommandHandler.fileArg(cmd));
             else out.write(handler.execute(cmd, in).toString().getBytes(StandardCharsets.UTF_8));
             out.flush();
         } catch (InterruptedException e) {
@@ -68,10 +68,10 @@ final class TcpSession {
 
     /** One status byte (1 = found, 0 = not found), then the file. The file stays on the phone. */
     private void sendFile(Socket socket, OutputStream out, String filename) throws IOException {
-        File path = handler.cacheFile(filename);
+        File path = handler.locate(filename); // a plain name (cache folder) or an absolute path anywhere on the phone
         FileInputStream file = null;
         try {
-            if (path != null) file = new FileInputStream(path);
+            if (path != null && path.isFile()) file = new FileInputStream(path);
         } catch (FileNotFoundException e) {
             Log.w(TAG, "request_file: " + e.getMessage());
         }
@@ -109,7 +109,7 @@ final class TcpSession {
 
     /**
      * Reads one line byte by byte. A BufferedReader would read ahead and swallow the start of any data
-     * that follows the command line (the audio in audio_play). Returns null if the client sent nothing.
+     * that follows the command line (the file in audio_upload and upload_file). Returns null if the client sent nothing.
      */
     private static String readLine(InputStream in) throws IOException {
         // A client that sends one byte at a time must not be able to hold the server

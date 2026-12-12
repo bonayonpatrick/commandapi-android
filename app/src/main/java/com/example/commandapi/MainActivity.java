@@ -2,7 +2,9 @@ package com.example.commandapi;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.widget.Button;
@@ -21,6 +23,7 @@ public class MainActivity extends Activity {
         setupKeepAwakeButton();
         setupSocketIoButton();
         setupSocketIoUrl();
+        setupAuthToken();
         if (savedInstanceState != null) return; // recreated (e.g. rotated): the first instance already asked and gets the answer
 
         String[] missing = Permissions.missing(this);
@@ -67,10 +70,44 @@ public class MainActivity extends Activity {
         });
     }
 
+    // Like the address: saving reconnects the running Socket.IO client, which then sends the new password
+    private void setupAuthToken() {
+        EditText field = findViewById(R.id.auth_token);
+        field.setText(Settings.authToken(this)); // shown as dots, it is a password field
+        Button save = findViewById(R.id.save_auth_token);
+        save.setOnClickListener(v -> {
+            String token = field.getText().toString().trim();
+            if (!token.matches("[\\x21-\\x7E]*")) { // an HTTP header value: visible ASCII, no spaces or line breaks
+                field.setError(getString(R.string.auth_token_invalid));
+                return;
+            }
+            Settings.setAuthToken(this, token);
+            field.setText(Settings.authToken(this));
+            if (token.isEmpty()) Toast.makeText(this, R.string.auth_token_cleared, Toast.LENGTH_SHORT).show();
+            else if (Settings.socketIoUrl(this).startsWith("http://")) Toast.makeText(this, R.string.auth_token_saved_http, Toast.LENGTH_LONG).show();
+            else Toast.makeText(this, R.string.auth_token_saved, Toast.LENGTH_SHORT).show();
+        });
+    }
+
     private void startServer() {
         Intent intent = new Intent(this, CommandService.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent);
         else startService(intent);
         Toast.makeText(this, "Command server started", Toast.LENGTH_SHORT).show();
+        requestAllFilesAccess();
+    }
+
+    /**
+     * Android 11+ only lets an app see files outside its own folder after the user flips "Allow access to manage all files" in Settings.
+     * Without it list_files, upload_file and request_file still work, but only inside the app's cache folder.
+     */
+    private void requestAllFilesAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Permissions.hasAllFilesAccess(this)) return;
+        Toast.makeText(this, "Allow access to all files to use the whole phone's storage", Toast.LENGTH_LONG).show();
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); // some phones lack the per-app screen
+        }
     }
 }

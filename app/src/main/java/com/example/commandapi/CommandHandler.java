@@ -2,9 +2,12 @@ package com.example.commandapi;
 
 import android.content.Context;
 import android.hardware.Camera;
+import android.media.MediaScannerConnection;
+import android.os.Environment;
 import android.os.PowerManager;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -13,6 +16,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Arrays;
 
 /**
  * Runs commands and builds their JSON answer: {"success":true,"command":"camera","filename":"camera.jpg","filesize":48213}.
@@ -65,7 +69,38 @@ final class CommandHandler {
         return plain ? new File(context.getCacheDir(), name) : null;
     }
 
-    /** Runs one command and always returns the answer. "in" is the connection: audio_play reads the audio from it. */
+    /**
+     * The folder every audio_* command works in: "audio_play" inside the app's private cache folder. The audio commands never touch any
+     * other place on the phone (only list_files, upload_file, request_file and delete_file reach the rest of the storage).
+     */
+    private File audioDir() throws IOException {
+        File dir = new File(context.getCacheDir(), "audio_play");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create the audio folder");
+        return dir;
+    }
+
+    /** A file in the audio folder, or null if the name is not a plain file name (no folders, no "..", no paths). */
+    private File audioFile(String name) throws IOException {
+        File plain = cacheFile(name); // only used to check that the name is plain
+        return plain == null ? null : new File(audioDir(), name);
+    }
+
+    /**
+     * Where a client-supplied name points. An absolute path ("/storage/emulated/0/Download/a.pdf") is that exact place anywhere on the
+     * phone (needs the storage permission, see Permissions); a plain name ("camera.jpg") is a file in the cache folder, as before.
+     * Returns null for anything else (e.g. "folder/a.txt").
+     */
+    File locate(String path) throws IOException {
+        if (path.startsWith("/")) return new File(path).getCanonicalFile(); // resolves "..", so the result is the real location
+        return cacheFile(path);
+    }
+
+    /** The file a request_file names: "path" if given (anywhere on the phone), else "filename" (cache folder, or an absolute path). */
+    static String fileArg(JSONObject cmd) throws JSONException {
+        return cmd.has("path") ? cmd.getString("path") : cmd.getString("filename");
+    }
+
+    /** Runs one command and always returns the answer. "in" is the connection: audio_upload and upload_file read the file from it. */
     JSONObject execute(JSONObject cmd, InputStream in) throws InterruptedException {
         String command = cmd.optString("command");
         JSONObject response = new JSONObject();
@@ -78,8 +113,27 @@ final class CommandHandler {
                 case "video_record": saved(response, videoRecord(cmd)); break;
                 case "audio_record": saved(response, audioRecord(cmd)); break;
                 case "torch":        torch(cmd.getBoolean("state")); response.put("success", true); break;
-                case "audio_play":   audioPlay(cmd, in); response.put("success", true); break;
+                case "audio_upload": response.put("message", audioUpload(cmd, in)).put("success", true); break;
+                case "list_audio_files": response.put("message", listAudioFiles()).put("success", true); break;
+                case "delete_audio_file": response.put("message", deleteAudioFile(cmd)).put("success", true); break;
+                case "audio_play":   audioPlay(cmd); response.put("success", true); break;
+                case "audio_stop":   audioPlayer.stop(); response.put("success", true); break;
+                case "audio_is_playing": response.put("message", audioState()).put("success", true); break;
+                case "sensors_read":  response.put("message", SensorsHelper.read(context, sensorFilter(cmd), cmd.optInt("timeout", 2000))).put("success", true); break;
+                case "device_info":   response.put("message", DeviceInfoHelper.getDeviceInfo(context)).put("success", true); break;
+                case "ip_addresses":  response.put("message", NetworkHelper.getIpAddresses()).put("success", true); break;
+                case "list_files":    response.put("message", listFiles(cmd)).put("success", true); break;
+                case "upload_file":   response.put("message", uploadFile(cmd, in)).put("success", true); break;
+                case "request_file":  { File f = requestFile(cmd); saved(response, f); response.put("path", f.getAbsolutePath()); break; } // Socket.IO only: the session then uploads it to the relay. The TCP transport streams the file itself
+                case "delete_file":   response.put("message", deleteFile(cmd)).put("success", true); break;
+                case "audio_pause":   response.put("message", new JSONObject().put("changed", audioPlayer.pause())).put("success", true); break;
+                case "audio_resume":  response.put("message", new JSONObject().put("changed", audioPlayer.resume())).put("success", true); break;
+                case "bluetooth_get": response.put("message", BluetoothHelper.get(context)).put("success", true); break;
+                case "bluetooth_set": response.put("message", BluetoothHelper.set(context, cmd.getBoolean("state"))).put("success", true); break;
+                case "bluetooth_scan": response.put("message", BluetoothHelper.scan(context, cmd.optInt("duration", 8))).put("success", true); break;
+                case "wifi_scan":     response.put("message", WifiHelper.scan(context)).put("success", true); break;
                 case "battery_info": response.put("message", BatteryInfoHelper.getBatteryInfo(context)).put("success", true); break;
+                case "system_info":  response.put("message", SystemInfoHelper.getSystemInfo(context)).put("success", true); break;
                 case "volume_get":   response.put("message", VolumeHelper.getVolume(context)).put("success", true); break;
                 case "volume_set":   response.put("message", volumeSet(cmd)).put("success", true); break;
                 default:             Log.w(TAG, "Unknown command: " + command);
@@ -142,23 +196,213 @@ final class CommandHandler {
         if (!flashlight.turnOff()) throw new IllegalStateException("The torch was not on");
     }
 
-    /** Everything after the command line is the audio file; the client signals the end by closing its side. */
-    private void audioPlay(JSONObject cmd, InputStream in) throws IOException, JSONException {
-        File file = cacheFile(cmd.getString("filename"));
+    /** Plays a file from the audio folder (saved there by audio_upload). Fails if it is not there. audio_play never uploads anything. */
+    private void audioPlay(JSONObject cmd) throws IOException, JSONException {
+        String name = cmd.getString("filename");
+        File file = audioFile(name);
         if (file == null) throw new IllegalArgumentException("Invalid filename: use a plain file name");
-        audioPlayer.stop(); // the previous clip may still be reading the file we are about to overwrite
+        if (!file.isFile()) throw new IllegalStateException("Audio file not found: " + name);
+        if (!audioPlayer.play(file)) throw new IllegalStateException("Could not play " + name + ": not a playable audio file");
+    }
+
+    /** Everything after the command line is the audio file; the client signals the end by closing its side. Saved in the audio folder, not played. */
+    private JSONObject audioUpload(JSONObject cmd, InputStream in) throws IOException, JSONException {
+        String name = cmd.getString("filename");
+        File file = audioFile(name);
+        if (file == null) throw new IllegalArgumentException("Invalid filename: use a plain file name");
+        audioPlayer.stop(); // the clip being replaced may still be playing
+        long size = saveStream(file, in);
+        return new JSONObject().put("filename", name).put("size", size);
+    }
+
+    /** What the player is doing: "state" is playing, paused, loading or stopped, with the matching booleans. "stopped" also means a clip that finished. */
+    private JSONObject audioState() throws JSONException {
+        String state = audioPlayer.state();
+        return new JSONObject().put("state", state).put("playing", state.equals("playing"))
+                .put("paused", state.equals("paused")).put("stopped", state.equals("stopped"));
+    }
+
+    /** The audio files present in the audio folder. */
+    private JSONObject listAudioFiles() throws IOException, JSONException {
+        File[] files = audioDir().listFiles();
+        JSONArray list = new JSONArray();
+        if (files != null) {
+            Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            for (File f : files) {
+                if (f.isFile() && !f.getName().endsWith(".part")) {
+                    list.put(new JSONObject().put("name", f.getName()).put("size", f.length()).put("modified", f.lastModified()));
+                }
+            }
+        }
+        return new JSONObject().put("count", list.length()).put("files", list);
+    }
+
+    /** Deletes one file from the audio folder (it stops the player first, in case it is the clip being played). */
+    private JSONObject deleteAudioFile(JSONObject cmd) throws IOException, JSONException {
+        String name = cmd.getString("filename");
+        File file = audioFile(name);
+        if (file == null) throw new IllegalArgumentException("Invalid filename: use a plain file name");
+        if (!file.isFile()) throw new IllegalStateException("Audio file not found: " + name);
+        audioPlayer.stop();
+        if (!file.delete()) throw new IllegalStateException("Could not delete " + name);
+        return new JSONObject().put("filename", name);
+    }
+
+    /**
+     * Lists a folder: "path" is an absolute folder anywhere on the phone (e.g. /storage/emulated/0/Download).
+     * Without "path" it lists the cache folder (what camera, video_record etc. save into). Subfolders are listed too, with "directory":true.
+     * "root" is the phone's main shared storage, a good place to start browsing from.
+     */
+    private JSONObject listFiles(JSONObject cmd) throws JSONException, IOException {
+        String requested = cmd.optString("path");
+        File dir = requested.isEmpty() ? context.getCacheDir() : locate(requested);
+        if (dir == null) throw new IllegalArgumentException("Invalid path: use an absolute folder such as /storage/emulated/0/Download");
+        if (!dir.exists()) throw new IllegalStateException("No such folder: " + dir);
+        if (!dir.isDirectory()) throw new IllegalStateException("Not a folder: " + dir);
+        File[] files = dir.listFiles();
+        if (files == null) throw new IllegalStateException("Cannot read " + dir + ": the storage permission is missing or the folder is protected by Android");
+
+        Arrays.sort(files, (a, b) -> {
+            if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1; // folders first
+            return a.getName().compareToIgnoreCase(b.getName());
+        });
+        JSONArray list = new JSONArray();
+        for (File f : files) {
+            boolean folder = f.isDirectory();
+            list.put(new JSONObject().put("name", f.getName()).put("size", folder ? 0 : f.length())
+                    .put("modified", f.lastModified()).put("directory", folder));
+        }
+        File parent = dir.getParentFile();
+        return new JSONObject().put("path", dir.getAbsolutePath()).put("parent", parent == null ? JSONObject.NULL : parent.getAbsolutePath())
+                .put("root", Environment.getExternalStorageDirectory().getAbsolutePath())
+                .put("count", list.length()).put("files", list);
+    }
+
+    /**
+     * Everything after the command line is the file; the client signals the end by closing its side.
+     * "filename" is the plain file name, "path" the folder to save it in (anywhere on the phone, created if missing; default: the cache folder).
+     * An existing file with that name is replaced. Returns where it was saved.
+     */
+    private JSONObject uploadFile(JSONObject cmd, InputStream in) throws IOException, JSONException {
+        String name = cmd.getString("filename");
+        if (cacheFile(name) == null) throw new IllegalArgumentException("Invalid filename: use a plain file name (the folder goes in \"path\")");
+        String destination = cmd.optString("path");
+        File dir = destination.isEmpty() ? context.getCacheDir() : locate(destination);
+        if (dir == null) throw new IllegalArgumentException("Invalid path: use an absolute folder such as /storage/emulated/0/Download");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IllegalStateException("Cannot create folder " + dir + ": the storage permission is missing or the folder is protected by Android");
+
+        File file = new File(dir, name);
+        long size = saveStream(file, in);
+        MediaScannerConnection.scanFile(context, new String[]{file.getAbsolutePath()}, null, null); // so it shows up in Gallery / Files apps
+        return new JSONObject().put("path", file.getAbsolutePath()).put("size", size);
+    }
+
+    /** Writes the stream to a temp name first and then moves it over "file", so a failed transfer never destroys the file that is already there. Returns the size. */
+    private static long saveStream(File file, InputStream in) throws IOException {
+        File part = new File(file.getParentFile(), file.getName() + ".part");
         long size;
-        try (OutputStream out = new FileOutputStream(file)) {
+        try (OutputStream out = new FileOutputStream(part)) {
             size = IoUtils.copy(in, out, Config.MAX_UPLOAD_BYTES, Config.UPLOAD_TIMEOUT_MS);
         } catch (IOException e) {
-            file.delete();
+            part.delete();
             throw e;
         }
         if (size == 0) {
-            file.delete();
-            throw new IllegalStateException("No audio received");
+            part.delete();
+            throw new IllegalStateException("No file received");
         }
-        if (!audioPlayer.play(file)) throw new IllegalStateException("Could not play the audio");
+        if (file.exists() && !file.delete()) {
+            part.delete();
+            throw new IllegalStateException("Could not replace " + file);
+        }
+        if (!part.renameTo(file)) {
+            part.delete();
+            throw new IllegalStateException("Could not save " + file);
+        }
+        return size;
+    }
+
+    /** The file a request_file asks for: "path" (or "filename") may be any readable file on the phone. */
+    private File requestFile(JSONObject cmd) throws IOException, JSONException {
+        File file = locate(fileArg(cmd));
+        if (file == null || !file.isFile()) throw new IllegalStateException("No such file: " + fileArg(cmd));
+        if (!file.canRead()) throw new IllegalStateException("Cannot read " + file + ": the storage permission is missing or the file is protected by Android");
+        return file;
+    }
+
+    /**
+     * Deletes a file or a folder anywhere on the phone: "path" (or "filename") is an absolute path, or a plain name in the cache folder.
+     * A folder that is not empty is only deleted with "recursive":true, which removes everything inside it. Symbolic links are removed, never followed.
+     * The phone's storage root and "/" are refused. Returns what was deleted and how many files and folders that was.
+     */
+    private JSONObject deleteFile(JSONObject cmd) throws IOException, JSONException {
+        String arg = fileArg(cmd);
+        File target = locateLink(arg);
+        if (target == null) throw new IllegalArgumentException("Invalid path: use an absolute path such as /storage/emulated/0/Download/old.zip");
+
+        String real = target.getCanonicalPath();
+        if (real.equals("/") || real.equals(Environment.getExternalStorageDirectory().getCanonicalPath())) {
+            throw new IllegalArgumentException("Refusing to delete " + real);
+        }
+        if (!isLink(target) && !target.exists()) throw new IllegalStateException("No such file or folder: " + target);
+
+        boolean folder = !isLink(target) && target.isDirectory();
+        int deleted;
+        if (folder) {
+            String[] children = target.list();
+            if (children != null && children.length > 0 && !cmd.optBoolean("recursive")) {
+                throw new IllegalStateException(target + " is not empty: send \"recursive\":true to delete it and everything inside");
+            }
+            deleted = deleteTree(target);
+        } else {
+            if (!target.delete()) throw new IllegalStateException("Could not delete " + target + ": the storage permission is missing or the file is protected by Android");
+            deleted = 1;
+        }
+        MediaScannerConnection.scanFile(context, new String[]{target.getAbsolutePath()}, null, null); // drops it from Gallery / Files apps
+        return new JSONObject().put("path", target.getAbsolutePath()).put("directory", folder).put("deleted", deleted);
+    }
+
+    /** Like locate(), but a symbolic link at the end of the path stays a link instead of turning into its target. */
+    private File locateLink(String path) throws IOException {
+        if (!path.startsWith("/")) return cacheFile(path);
+        File file = new File(path);
+        File parent = file.getParentFile();
+        String name = file.getName();
+        if (parent == null) return file; // "/"
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) return file.getCanonicalFile();
+        return new File(parent.getCanonicalFile(), name);
+    }
+
+    private static boolean isLink(File file) throws IOException {
+        File parent = file.getParentFile();
+        if (parent == null) return false;
+        File entry = new File(parent.getCanonicalFile(), file.getName());
+        return !entry.getCanonicalPath().equals(entry.getAbsolutePath()); // the real location differs: it is a link
+    }
+
+    /** Deletes a folder and everything in it; returns how many files and folders were removed. Fails on the first thing that cannot be deleted. */
+    private static int deleteTree(File dir) throws IOException {
+        int count = 0;
+        File[] children = dir.listFiles();
+        if (children == null) throw new IllegalStateException("Cannot read " + dir + ": the storage permission is missing or the folder is protected by Android");
+        for (File child : children) {
+            count += !isLink(child) && child.isDirectory() ? deleteTree(child) : deleteOne(child);
+        }
+        return count + deleteOne(dir);
+    }
+
+    private static int deleteOne(File file) {
+        if (!file.delete()) throw new IllegalStateException("Could not delete " + file + ": the storage permission is missing or the file is protected by Android");
+        return 1;
+    }
+
+    /** The sensor a sensors_read asks for: "sensor", "name" or "type" (all mean the same). Empty means every sensor. */
+    private static String sensorFilter(JSONObject cmd) {
+        for (String key : new String[]{"sensor", "name", "type"}) {
+            String value = cmd.optString(key).trim();
+            if (!value.isEmpty()) return value;
+        }
+        return "";
     }
 
     private JSONObject volumeSet(JSONObject cmd) throws JSONException {

@@ -10,6 +10,7 @@ final class Settings {
     static final String KEEP_CPU_AWAKE = "keep_cpu_awake";
     static final String USE_SOCKET_IO = "use_socket_io";
     static final String SOCKET_IO_URL = "socket_io_url";
+    static final String AUTH_TOKEN = "auth_token";
     private static final String DEVICE_ID = "device_id";
 
     private Settings() {}
@@ -33,6 +34,14 @@ final class Settings {
     }
 
     static void setSocketIoUrl(Context context, String url) { prefs(context).edit().putString(SOCKET_IO_URL, clean(url)).apply(); }
+
+    /**
+     * The password of the Socket.IO relay, sent as "Authorization: Bearer <token>" on the socket connection and on every file upload and download.
+     * Empty (the default) means the relay is open and no header is sent. This is separate from Config.AUTH_TOKEN, which protects the TCP server.
+     */
+    static String authToken(Context context) { return prefs(context).getString(AUTH_TOKEN, "").trim(); }
+
+    static void setAuthToken(Context context, String token) { prefs(context).edit().putString(AUTH_TOKEN, token.trim()).apply(); }
 
     private static String clean(String url) {
         url = url.trim();

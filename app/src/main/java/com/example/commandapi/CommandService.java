@@ -83,7 +83,7 @@ public class CommandService extends Service implements CommandServer.Listener, S
         }
     }
 
-    /** Reconnects to the new address when it is changed while the Socket.IO client is running. */
+    /** Reconnects to the new address or with the new password when they are changed while the Socket.IO client is running. */
     private synchronized void restartSocketIo() {
         if (destroyed || socketSession == null) return;
         stopTransport();
@@ -131,7 +131,7 @@ public class CommandService extends Service implements CommandServer.Listener, S
     public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
         if (key == null || Settings.KEEP_CPU_AWAKE.equals(key)) applyCpuLock();
         if (key == null || Settings.USE_SOCKET_IO.equals(key)) applyTransport();
-        if (key == null || Settings.SOCKET_IO_URL.equals(key)) restartSocketIo();
+        if (key == null || Settings.SOCKET_IO_URL.equals(key) || Settings.AUTH_TOKEN.equals(key)) restartSocketIo(); // the address or the password changed
     }
 
     // Keeps Wi-Fi connected while the screen is off. The CPU lock follows the "Keep CPU awake" button: it is the biggest battery drain
