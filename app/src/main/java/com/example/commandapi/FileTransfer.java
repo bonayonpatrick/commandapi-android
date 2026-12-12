@@ -2,6 +2,7 @@ package com.example.commandapi;
 
 import android.util.Log;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -13,6 +14,7 @@ import java.io.InputStream;
 import java.util.concurrent.TimeUnit;
 
 import io.socket.client.Socket;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
@@ -37,29 +39,68 @@ final class FileTransfer {
 
     FileTransfer(String token) { this.token = token; }
 
-    private Request.Builder request(String url) {
+    private Request.Builder request(HttpUrl url) {
         Request.Builder builder = new Request.Builder().url(url);
         if (!token.isEmpty()) builder.header("Authorization", "Bearer " + token);
         return builder;
     }
 
-    void upload(String deviceId, Socket socket, String url, File file) throws IOException {
+    /** Builds baseUrl/segment[/name] with every part properly URL-encoded. */
+    private static HttpUrl endpoint(String baseUrl, String... segments) throws IOException {
+        HttpUrl base = HttpUrl.parse(baseUrl);
+        if (base == null) throw new IOException("Invalid server address: " + baseUrl);
+        HttpUrl.Builder builder = base.newBuilder();
+        for (String segment : segments) builder.addPathSegment(segment);
+        return builder.build();
+    }
+
+    /** The server's own message for a failed request: its JSON "error" if it sent one, else the start of the body, plus a hint for common codes. */
+    private static String failure(int code, String body) {
+        String detail = body == null ? "" : body.trim();
+        try {
+            String error = new JSONObject(detail).optString("error");
+            if (!error.isEmpty()) detail = error;
+        } catch (JSONException ignored) { }
+        if (detail.length() > 150) detail = detail.substring(0, 150);
+        String hint = code == 401 || code == 403 ? " (wrong or missing server token)" : code == 413 ? " (file is larger than the server's upload limit)" : "";
+        return "HTTP " + code + hint + (detail.isEmpty() ? "" : ": " + detail);
+    }
+
+    /**
+     * Uploads the file to baseUrl/upload and returns the name the server stored it under. The server adds a random prefix, so this
+     * is the name that must be used to download it, not file.getName().
+     */
+    String upload(String deviceId, Socket socket, String baseUrl, File file) throws IOException {
         RequestBody fileBody = new ProgressRequestBody(deviceId, socket, file);
         MultipartBody body = new MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("file", file.getName(), fileBody).build();
-        Request request = request(url).post(body).build();
+        Request request = request(endpoint(baseUrl, "upload")).post(body).build();
 
         Log.i(TAG, "Uploading " + file.getName());
         try (Response response = client.newCall(request).execute()) {
-            if (!response.isSuccessful()) throw new IOException("Upload failed: HTTP " + response.code());
+            String text = response.body() == null ? "" : response.body().string();
+            if (!response.isSuccessful()) throw new IOException("Upload failed: " + failure(response.code(), text));
+            try {
+                JSONObject json = new JSONObject(text);
+                String name = json.optString("filename");
+                if (!json.optBoolean("success", true) || name.isEmpty()) throw new IOException("Upload failed: " + failure(response.code(), text));
+                return name;
+            } catch (JSONException e) {
+                throw new IOException("Upload failed: the server did not return a filename");
+            }
         }
     }
 
-    void download(String deviceId, Socket socket, String url, String savePath) throws IOException {
+    /** Downloads baseUrl/download/filename (the name the server gave the file) to savePath. */
+    void download(String deviceId, Socket socket, String baseUrl, String filename, String savePath) throws IOException {
+        HttpUrl url = endpoint(baseUrl, "download", filename);
         Request request = request(url).get().build();
         Log.i(TAG, "Downloading " + url);
         try (Response response = client.newCall(request).execute()) {
-            if (!response.isSuccessful()) throw new IOException("Download failed: HTTP " + response.code());
+            if (!response.isSuccessful()) {
+                String text = response.body() == null ? "" : response.body().string();
+                throw new IOException("Download failed: " + failure(response.code(), text));
+            }
             if (response.body() == null) throw new IOException("Empty response body");
 
             File destination = new File(savePath);

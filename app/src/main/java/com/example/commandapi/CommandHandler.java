@@ -119,7 +119,7 @@ final class CommandHandler {
                 case "audio_play":   audioPlay(cmd); response.put("success", true); break;
                 case "audio_stop":   audioPlayer.stop(); response.put("success", true); break;
                 case "audio_is_playing": response.put("message", audioState()).put("success", true); break;
-                case "sensors_read":  response.put("message", SensorsHelper.read(context, sensorFilter(cmd), cmd.optInt("timeout", 2000))).put("success", true); break;
+                case "sensors_read":  response.put("message", SensorsHelper.read(context, sensorFilter(cmd), cmd.optInt("timeout", Config.SENSOR_READ_DEFAULT_TIMEOUT_MS))).put("success", true); break;
                 case "device_info":   response.put("message", DeviceInfoHelper.getDeviceInfo(context)).put("success", true); break;
                 case "ip_addresses":  response.put("message", NetworkHelper.getIpAddresses()).put("success", true); break;
                 case "list_files":    response.put("message", listFiles(cmd)).put("success", true); break;

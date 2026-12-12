@@ -17,6 +17,12 @@ final class Config {
     static final int BUFFER_SIZE = 64 * 1024;
 
     static final int MAX_RECORD_SECONDS = 300;
+
+    // Sensors (sensors_read)
+    static final int SENSOR_READ_DEFAULT_TIMEOUT_MS = 5000;  // used when the command sends no "timeout"
+    static final int SENSOR_READ_MAX_WAIT_MS = 8000;         // the longest a client-supplied "timeout" is allowed to ask for
+    static final int SENSOR_READ_RESPONSE_LIMIT_MS = 10000;  // the whole command gives up after this long no matter what; must stay above SENSOR_READ_MAX_WAIT_MS
+
     static final int CAPTURE_TIMEOUT_SEC = 10;
     static final int PREVIEW_SETTLE_MS = 500;    // lets auto-exposure settle before a photo is taken
     static final int PHOTO_WIDTH = 1280;

@@ -145,7 +145,7 @@ final class SocketIoSession {
             String filename = command.getString("filename");
             File staging = handler.cacheFile(filename + ".download");
             if (staging == null) throw new IllegalArgumentException("Invalid filename: use a plain file name");
-            fileTransfer.download(deviceId, socket, url + "/download/" + filename, staging.getAbsolutePath());
+            fileTransfer.download(deviceId, socket, url, filename, staging.getAbsolutePath()); // filename is the name the server gave the file
             try (FileInputStream in = new FileInputStream(staging)) {
                 return handler.execute(command, in);
             } finally {
@@ -154,12 +154,15 @@ final class SocketIoSession {
         }
     }
 
-    private void uploadFileIfAny(JSONObject body) throws IOException {
+    /** Uploads the file a reply refers to, and points the reply's "filename" at the name the server stored it under (the one to download); the phone's own name moves to "local_filename". */
+    private void uploadFileIfAny(JSONObject body) throws Exception {
         String filename = body.optString("filename");
         if (filename.isEmpty()) return;
         String path = body.optString("path"); // request_file reports the real location, anywhere on the phone
         File file = path.isEmpty() ? handler.cacheFile(filename) : new File(path);
-        if (file != null && file.isFile()) fileTransfer.upload(deviceId, socket, url + "/upload", file);
+        if (file == null || !file.isFile()) return;
+        String serverName = fileTransfer.upload(deviceId, socket, url, file);
+        body.put("local_filename", filename).put("filename", serverName);
     }
 
     private void emitChat(JSONObject body) throws Exception {
