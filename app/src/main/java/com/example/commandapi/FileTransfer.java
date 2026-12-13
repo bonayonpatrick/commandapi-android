@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.FilterInputStream;
 import java.io.InputStream;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import io.socket.client.Socket;
 import okhttp3.HttpUrl;
@@ -71,13 +72,17 @@ final class FileTransfer {
      * is the name that must be used to download it, not file.getName().
      */
     String upload(String deviceId, Socket socket, String baseUrl, File file) throws IOException {
-        RequestBody fileBody = new ProgressRequestBody(deviceId, socket, file);
+        StallWatchdog watchdog = new StallWatchdog();
+        RequestBody fileBody = new ProgressRequestBody(deviceId, socket, file, watchdog);
         MultipartBody body = new MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("file", file.getName(), fileBody).build();
         Request request = request(endpoint(baseUrl, "upload")).post(body).build();
+        okhttp3.Call call = client.newCall(request);
+        watchdog.attach(call);
 
         Log.i(TAG, "Uploading " + file.getName());
-        try (Response response = client.newCall(request).execute()) {
+        watchdog.start();
+        try (Response response = call.execute()) {
             String text = response.body() == null ? "" : response.body().string();
             if (!response.isSuccessful()) throw new IOException("Upload failed: " + failure(response.code(), text));
             try {
@@ -88,6 +93,10 @@ final class FileTransfer {
             } catch (JSONException e) {
                 throw new IOException("Upload failed: the server did not return a filename");
             }
+        } catch (IOException e) {
+            throw watchdog.stalled() ? watchdog.stallError("Upload") : e;
+        } finally {
+            watchdog.stop();
         }
     }
 
@@ -95,8 +104,14 @@ final class FileTransfer {
     void download(String deviceId, Socket socket, String baseUrl, String filename, String savePath) throws IOException {
         HttpUrl url = endpoint(baseUrl, "download", filename);
         Request request = request(url).get().build();
+        StallWatchdog watchdog = new StallWatchdog();
+        okhttp3.Call call = client.newCall(request);
+        watchdog.attach(call);
+
         Log.i(TAG, "Downloading " + url);
-        try (Response response = client.newCall(request).execute()) {
+        watchdog.start();
+        try (Response response = call.execute()) {
+            watchdog.touch(); // the server replied: the stall clock restarts for the body that follows
             if (!response.isSuccessful()) {
                 String text = response.body() == null ? "" : response.body().string();
                 throw new IOException("Download failed: " + failure(response.code(), text));
@@ -107,9 +122,62 @@ final class FileTransfer {
             File parent = destination.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
 
-            try (InputStream in = new ProgressInputStream(response.body().byteStream(), response.body().contentLength(), deviceId, socket);
+            try (InputStream in = new ProgressInputStream(response.body().byteStream(), response.body().contentLength(), deviceId, socket, watchdog);
                  FileOutputStream out = new FileOutputStream(destination)) {
                 IoUtils.copy(in, out, Config.MAX_UPLOAD_BYTES, Config.UPLOAD_TIMEOUT_MS);
+            }
+        } catch (IOException e) {
+            throw watchdog.stalled() ? watchdog.stallError("Download") : e;
+        } finally {
+            watchdog.stop();
+        }
+    }
+
+    /**
+     * Cancels an in-flight upload or download if it goes SOCKETIO_STALL_TIMEOUT_MS without a single byte moving (or, for a
+     * download, without even a response). OkHttp's own read/write timeouts don't cover this: they reset on every chunk, however
+     * small, so a connection that trickles one byte every 59 seconds never trips them and would otherwise hang the app.
+     */
+    private static final class StallWatchdog implements Runnable {
+        private final AtomicLong lastProgressNs = new AtomicLong(System.nanoTime());
+        private final Thread thread = new Thread(this, "FileTransferStallWatchdog");
+        private volatile okhttp3.Call call;
+        private volatile boolean stopped, stalled;
+
+        StallWatchdog() { thread.setDaemon(true); }
+
+        void attach(okhttp3.Call call) { this.call = call; }
+
+        /** Call this on every chunk moved (upload or download), however small, to reset the stall clock. */
+        void touch() { lastProgressNs.set(System.nanoTime()); }
+
+        void start() { thread.start(); }
+
+        void stop() {
+            stopped = true;
+            thread.interrupt();
+        }
+
+        boolean stalled() { return stalled; }
+
+        IOException stallError(String what) {
+            return new IOException(what + " stalled: no progress for " + (Config.SOCKETIO_STALL_TIMEOUT_MS / 1000) + "s");
+        }
+
+        @Override public void run() {
+            long stallNs = TimeUnit.MILLISECONDS.toNanos(Config.SOCKETIO_STALL_TIMEOUT_MS);
+            try {
+                while (!stopped) {
+                    Thread.sleep(500);
+                    if (System.nanoTime() - lastProgressNs.get() > stallNs) {
+                        stalled = true;
+                        okhttp3.Call c = call;
+                        if (c != null) c.cancel(); // makes the blocked execute() throw, so the worker thread is freed
+                        return;
+                    }
+                }
+            } catch (InterruptedException ignored) {
+                // stop() was called: the transfer finished on its own
             }
         }
     }
@@ -121,10 +189,13 @@ final class FileTransfer {
         private final Socket socket;
         private final File file;
 
-        ProgressRequestBody(String deviceId, Socket socket, File file) {
+        private final StallWatchdog watchdog;
+
+        ProgressRequestBody(String deviceId, Socket socket, File file, StallWatchdog watchdog) {
             this.deviceId = deviceId;
             this.socket = socket;
             this.file = file;
+            this.watchdog = watchdog;
         }
 
         @Override public MediaType contentType() { return MediaType.parse("application/octet-stream"); }
@@ -141,6 +212,7 @@ final class FileTransfer {
                 while ((read = in.read(buffer)) != -1) {
                     sink.write(buffer, 0, read);
                     uploaded += read;
+                    watchdog.touch();
 
                     long now = System.nanoTime();
                     if (now - lastEmit < PROGRESS_INTERVAL_NS && uploaded < total) continue;
@@ -164,11 +236,14 @@ final class FileTransfer {
         private final long startTime = System.nanoTime();
         private long downloaded, lastEmit;
 
-        ProgressInputStream(InputStream in, long total, String deviceId, Socket socket) {
+        private final StallWatchdog watchdog;
+
+        ProgressInputStream(InputStream in, long total, String deviceId, Socket socket, StallWatchdog watchdog) {
             super(in);
             this.total = total;
             this.deviceId = deviceId;
             this.socket = socket;
+            this.watchdog = watchdog;
         }
 
         @Override
@@ -186,7 +261,7 @@ final class FileTransfer {
         }
 
         private void progress(int read) {
-            if (read > 0) downloaded += read;
+            if (read > 0) { downloaded += read; watchdog.touch(); }
             boolean finished = read == -1 || (total > 0 && downloaded >= total);
             long now = System.nanoTime();
             if (!finished && now - lastEmit < PROGRESS_INTERVAL_NS) return;

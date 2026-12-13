@@ -18,8 +18,11 @@ final class Config {
 
     static final int MAX_RECORD_SECONDS = 300;
 
+    // Socket.IO file transfers (upload_file / request_file / audio_upload / video_record via the relay)
+    static final int SOCKETIO_STALL_TIMEOUT_MS = 20000; // cancel the transfer if no byte moves (and, for a download, no response) for this long
+
     // Sensors (sensors_read)
-    static final int SENSOR_READ_DEFAULT_TIMEOUT_MS = 5000;  // used when the command sends no "timeout"
+    static final int SENSOR_READ_DEFAULT_TIMEOUT_MS = 2000;  // used when the command sends no "timeout"
     static final int SENSOR_READ_MAX_WAIT_MS = 8000;         // the longest a client-supplied "timeout" is allowed to ask for
     static final int SENSOR_READ_RESPONSE_LIMIT_MS = 10000;  // the whole command gives up after this long no matter what; must stay above SENSOR_READ_MAX_WAIT_MS
 
