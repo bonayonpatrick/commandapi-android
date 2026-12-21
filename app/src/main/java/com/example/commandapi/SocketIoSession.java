@@ -41,6 +41,7 @@ final class SocketIoSession {
     private final FileTransfer fileTransfer;
     private final String url;
     private volatile Socket socket;
+    private final java.util.Set<String> pending = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
 
     /**
      * Commands run here, one at a time and in order, never on the Socket.IO event thread. That thread is the one that actually sends
@@ -88,7 +89,11 @@ final class SocketIoSession {
         });
         socket.on("response", args -> {
             try {
-                worker.execute(() -> onMessage(args));
+                String key = args.length > 0 ? String.valueOf(args[0]) : "";
+                if (!pending.add(key)) return; // the same command is already running or waiting
+                worker.execute(() -> {
+                    try { onMessage(args); } finally { pending.remove(key); }
+                });
             } catch (RejectedExecutionException e) {
                 Log.w(TAG, "Session stopped, command dropped");
             }
@@ -110,9 +115,11 @@ final class SocketIoSession {
             JSONObject msg = parseMessage(((JSONObject) args[0]).opt("message"));
             if (msg == null) return; // not a command (e.g. a relayed chat reply from a device), ignore it
 
-            // echo is a broadcast query: every device answers it, whatever its "target"
-            if ("echo".equals(msg.optString("command"))) {
-                emitChat(new JSONObject().put("command", "echo").put("success", true));
+            // ping is a broadcast query: every device answers it, whatever its "target"
+            if ("ping".equals(msg.optString("command"))) {
+                emitChat(new JSONObject().put("command", "ping").put("success", true)
+                        .put("model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL));
+                return; // one reply per ping
             }
             if (!deviceId.equals(msg.optString("target"))) return;
 

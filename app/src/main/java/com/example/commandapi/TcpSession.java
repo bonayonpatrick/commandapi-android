@@ -50,9 +50,18 @@ final class TcpSession {
 
             String line = readLine(in);
             if (line == null) return;
-            JSONObject cmd = new JSONObject(line);
+            JSONObject cmd;
+            try {
+                cmd = new JSONObject(line);
+            } catch (org.json.JSONException e) {
+                out.write("{\"success\":false,\"message\":\"Invalid JSON\"}".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                return;
+            }
             if (!isAuthorized(cmd)) {
                 Log.w(TAG, "Rejected a command with a missing or wrong token");
+                out.write("{\"success\":false,\"message\":\"Missing or wrong token\"}".getBytes(StandardCharsets.UTF_8));
+                out.flush();
                 return;
             }
 

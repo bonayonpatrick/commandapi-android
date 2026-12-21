@@ -108,6 +108,9 @@ final class CommandHandler {
             response.put("success", false).put("command", command);
             Log.d(TAG, "Command: " + command);
             switch (command) {
+                case "ping":         response.put("model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).put("success", true); break;
+                case "rename_file":  response.put("message", renameFile(cmd)).put("success", true); break;
+                case "screen_on":    screenOn(); response.put("success", true); break;
                 case "camera":       saved(response, camera(cmd)); break;
                 case "camera_get_exposure": response.put("message", cameraGetExposure(cmd)).put("success", true); break;
                 case "video_record": saved(response, videoRecord(cmd)); break;
@@ -131,6 +134,7 @@ final class CommandHandler {
                 case "bluetooth_get": response.put("message", BluetoothHelper.get(context)).put("success", true); break;
                 case "bluetooth_set": response.put("message", BluetoothHelper.set(context, cmd.getBoolean("state"))).put("success", true); break;
                 case "bluetooth_scan": response.put("message", BluetoothHelper.scan(context, cmd.optInt("duration", 8))).put("success", true); break;
+                case "get_location": response.put("message", LocationHelper.get(context)).put("success", true); break;
                 case "wifi_scan":     response.put("message", WifiHelper.scan(context)).put("success", true); break;
                 case "battery_info": response.put("message", BatteryInfoHelper.getBatteryInfo(context)).put("success", true); break;
                 case "system_info":  response.put("message", SystemInfoHelper.getSystemInfo(context)).put("success", true); break;
@@ -211,7 +215,7 @@ final class CommandHandler {
         File file = audioFile(name);
         if (file == null) throw new IllegalArgumentException("Invalid filename: use a plain file name");
         audioPlayer.stop(); // the clip being replaced may still be playing
-        long size = saveStream(file, in);
+        long size = saveStream(file, in, cmd.optLong("size", -1));
         return new JSONObject().put("filename", name).put("size", size);
     }
 
@@ -292,13 +296,13 @@ final class CommandHandler {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IllegalStateException("Cannot create folder " + dir + ": the storage permission is missing or the folder is protected by Android");
 
         File file = new File(dir, name);
-        long size = saveStream(file, in);
+        long size = saveStream(file, in, cmd.optLong("size", -1));
         MediaScannerConnection.scanFile(context, new String[]{file.getAbsolutePath()}, null, null); // so it shows up in Gallery / Files apps
         return new JSONObject().put("path", file.getAbsolutePath()).put("size", size);
     }
 
     /** Writes the stream to a temp name first and then moves it over "file", so a failed transfer never destroys the file that is already there. Returns the size. */
-    private static long saveStream(File file, InputStream in) throws IOException {
+    private static long saveStream(File file, InputStream in, long expected) throws IOException {
         File part = new File(file.getParentFile(), file.getName() + ".part");
         long size;
         try (OutputStream out = new FileOutputStream(part)) {
@@ -306,6 +310,10 @@ final class CommandHandler {
         } catch (IOException e) {
             part.delete();
             throw e;
+        }
+        if (expected >= 0 && size != expected) {
+            part.delete();
+            throw new IllegalStateException("Incomplete upload: got " + size + " of " + expected + " bytes");
         }
         if (size == 0) {
             part.delete();
@@ -397,6 +405,24 @@ final class CommandHandler {
     }
 
     /** The sensor a sensors_read asks for: "sensor", "name" or "type" (all mean the same). Empty means every sensor. */
+    private JSONObject renameFile(JSONObject cmd) throws IOException, JSONException {
+        File source = locateLink(fileArg(cmd));
+        String newName = cmd.getString("new_name");
+        if (source == null || cacheFile(newName) == null) throw new IllegalArgumentException("Invalid path or new_name (new_name is a plain name)");
+        if (!source.exists()) throw new IllegalStateException("No such file or folder: " + source);
+        File target = new File(source.getParentFile(), newName);
+        if (target.exists()) throw new IllegalStateException(newName + " already exists");
+        if (!source.renameTo(target)) throw new IllegalStateException("Could not rename " + source);
+        MediaScannerConnection.scanFile(context, new String[]{source.getAbsolutePath(), target.getAbsolutePath()}, null, null);
+        return new JSONObject().put("path", target.getAbsolutePath());
+    }
+
+    /** Lights the screen for a few seconds. It does not unlock the phone. */
+    private void screenOn() {
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "CommandService:screen").acquire(10000);
+    }
+
     private static String sensorFilter(JSONObject cmd) {
         for (String key : new String[]{"sensor", "name", "type"}) {
             String value = cmd.optString(key).trim();

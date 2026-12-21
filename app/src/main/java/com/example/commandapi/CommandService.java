@@ -190,6 +190,9 @@ public class CommandService extends Service implements CommandServer.Listener, S
         int type = 0;
         if (Permissions.has(this, Manifest.permission.CAMERA)) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
         if (Permissions.has(this, Manifest.permission.RECORD_AUDIO)) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        if (Permissions.has(this, Manifest.permission.ACCESS_FINE_LOCATION) || Permissions.has(this, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+        }
         return type;
     }
 }

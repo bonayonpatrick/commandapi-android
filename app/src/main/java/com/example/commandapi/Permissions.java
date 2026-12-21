@@ -29,7 +29,7 @@ final class Permissions {
     /** Runtime permissions the app wants and does not have yet. */
     static String[] missing(Context context) {
         List<String> wanted = new ArrayList<>(Arrays.asList(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.ACCESS_FINE_LOCATION));
+                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) wanted.add(Manifest.permission.POST_NOTIFICATIONS);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             wanted.add(Manifest.permission.BLUETOOTH_SCAN);

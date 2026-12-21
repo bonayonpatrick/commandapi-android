@@ -40,6 +40,17 @@ final class WifiHelper {
                     .put("capabilities", capabilities)
                     .put("wps", capabilities.contains("WPS")));
         }
-        return new JSONObject().put("count", list.length()).put("networks", list);
+        String name = connectedName(wifi);
+        return new JSONObject().put("connected", name == null ? JSONObject.NULL : name)
+                .put("count", list.length()).put("networks", list);
+    }
+
+    /** The name of the Wi-Fi the phone is on, or null if not connected or Android hides it. */
+    @SuppressWarnings("deprecation")
+    private static String connectedName(WifiManager wifi) {
+        android.net.wifi.WifiInfo info = wifi.getConnectionInfo();
+        String ssid = info == null ? null : info.getSSID();
+        if (ssid == null || ssid.equals("<unknown ssid>") || ssid.equals("0x")) return null;
+        return ssid.replaceAll("^\"|\"$", "");
     }
 }

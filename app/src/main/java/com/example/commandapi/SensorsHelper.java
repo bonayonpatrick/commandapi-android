@@ -176,7 +176,7 @@ final class SensorsHelper {
         // Not one sensor answered: that is a failure (success:false), not a list of null values
         if (readings.isEmpty()) {
             String reason = problems.size() == chosen.size() ? " (" + problems.values().iterator().next() + ")" : "";
-            throw new IllegalStateException("No sensor responded within " + waitMs / 1000.0 + " seconds" + reason);
+            throw new IllegalStateException("No sensor responded within " + waitMs / 1000 + " seconds" + reason);
         }
 
         JSONArray list = new JSONArray();

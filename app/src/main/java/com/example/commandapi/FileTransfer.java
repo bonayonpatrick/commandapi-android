@@ -31,6 +31,7 @@ final class FileTransfer {
     private static final long PROGRESS_INTERVAL_NS = TimeUnit.MILLISECONDS.toNanos(250);
 
     private final OkHttpClient client = TlsCompat.apply(new OkHttpClient.Builder()
+            .retryOnConnectionFailure(false) // a retry would send the file again and repeat every progress message
             .connectTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS))
