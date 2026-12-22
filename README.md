@@ -17,6 +17,33 @@ Android 4.4+.
 
 There is no stop button (use *Settings > Apps > CommandAPI > Force stop*) and no autostart (open the app again after a reboot).
 
+## Setup
+
+The app can run in two modes: **TCP** (the default) or **Socket.IO**. Both run the same commands; only how a command reaches the phone differs.
+
+### TCP mode (default)
+
+Nothing extra to set up. The phone listens on port **8080** and you connect to it directly from the same network (see [Connect](#connect)).
+
+### Socket.IO mode (relay server)
+
+Use this when the phone has no address others can reach (e.g. behind carrier-grade NAT) or when you want to send commands from anywhere.
+
+1. Deploy the relay server from **[commandapi-socketio-server](https://github.com/bonayonpatrick/commandapi-socketio-server)** — follow that repo's README to run it.
+2. In the app, tap the **Socket.IO** button and enter the relay's address (an `https://` URL is recommended, so the token travels encrypted).
+3. If your relay requires a password, type it in the **Server token** field and press **Save token**. The app then sends `Authorization: Bearer <token>` on every request.
+4. The app connects out to the relay and answers commands addressed to this device's id.
+
+`AUTH_TOKEN` is **not** checked on the Socket.IO path — the relay token is what protects it.
+
+### WebUI (control both modes)
+
+To control the phone from a browser instead of sending raw JSON, use **[commandapi-webui](https://github.com/bonayonpatrick/commandapi-webui)**. It can talk to the phone over **both Socket.IO and TCP**, so you can drive either transport from one place.
+
+1. Deploy the WebUI from **[commandapi-webui](https://github.com/bonayonpatrick/commandapi-webui)** — follow that repo's README.
+2. Point it at your relay server (for Socket.IO mode) and/or the phone's IP and port `8080` (for TCP mode).
+3. Use the WebUI's controls to send commands
+
 ## Connect
 
 The server listens on every network interface of the phone, port **8080**. The notification lists the phone's addresses,
