@@ -1,5 +1,9 @@
 # CommandAPI Android
 
+**Version 0.1.0** &middot; [Release notes](CHANGELOG.md#010---2026-12-22)
+
+> **Warning:** This app gives whoever can reach the phone's TCP port, or your Socket.IO relay, control over its camera, microphone, files, Wi-Fi and location. Set `Config.AUTH_TOKEN` (and a relay token) before using it on any network you don't fully trust, and only install it on a phone you own or where the user has clearly agreed to be monitored. This is a 0.1.0 release: expect bugs, and don't rely on it for anything safety-critical.
+
 An Android app that runs a small TCP server on the phone (port 8080). Send it a one-line JSON command to
 take a photo, record video or audio, play audio, use the torch, or read the battery, volume, RAM, storage, sensors, device info, network, Wi-Fi and Bluetooth.
 
@@ -53,11 +57,16 @@ echo '{"command":"battery_info"}' | nc PHONE_IP 8080
 | `bluetooth_set` | `{"command":"bluetooth_set","state":true}` | `message` |
 | `bluetooth_scan` | `{"command":"bluetooth_scan","duration":8}` | `message` |
 | `wifi_scan` | `{"command":"wifi_scan"}` | `message` |
+| `ping` | `{"command":"ping"}` | `model` |
+| `rename_file` | `{"command":"rename_file","path":"/storage/emulated/0/Download/a.txt","new_name":"b.txt"}` | `message` |
+| `screen_on` | `{"command":"screen_on"}` | |
+| `get_location` | `{"command":"get_location"}` | `message` |
 | `battery_info` | `{"command":"battery_info"}` | `message` |
 | `system_info` | `{"command":"system_info"}` | `message` |
 | `volume_get` | `{"command":"volume_get"}` | `message` |
 | `volume_set` | `{"command":"volume_set","percent":50}` or `{"command":"volume_set","level":10}` | `message` |
 
+- `upload_file` and `audio_upload` accept an optional `size` (bytes); a shorter or longer upload is rejected.
 - `face` is `"back"` (default) or `"front"`. `flash` and `exposure` are optional.
 - `camera_get_exposure` returns the range accepted by `exposure` in `camera`: `{"min":-12,"max":12,"step":0.1666}`. `step` is the EV size of one unit.
   It switches the torch off, because it shares the camera.

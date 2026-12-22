@@ -3,15 +3,15 @@ plugins {
 }
 
 android {
-    namespace 'com.example.commandapi'
+    namespace 'com.jiroriyuma.commandapi'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.example.commandapi"
+        applicationId "com.jiroriyuma.commandapi"
         minSdk 19
         targetSdk 34
         versionCode 1
-        versionName "1.0"
+        versionName "0.1.0"
     }
 }
 
