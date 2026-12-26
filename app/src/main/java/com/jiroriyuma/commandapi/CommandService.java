@@ -6,6 +6,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
@@ -28,9 +29,28 @@ public class CommandService extends Service implements CommandServer.Listener, S
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private boolean destroyed;
+    private boolean stoppedByUser;
+
+    static final String ACTION_STOP = "com.jiroriyuma.commandapi.action.STOP";
+
+    /** True once the user has pressed Stop and not Start again since: MainActivity uses this to show the right menu item. */
+    @SuppressWarnings("deprecation") // getRunningServices is restricted to the caller's own services on modern Android anyway, which is all this needs
+    static boolean isRunning(Context context) {
+        android.app.ActivityManager am = (android.app.ActivityManager) context.getSystemService(ACTIVITY_SERVICE);
+        for (android.app.ActivityManager.RunningServiceInfo info : am.getRunningServices(Integer.MAX_VALUE)) {
+            if (CommandService.class.getName().equals(info.service.getClassName())) return true;
+        }
+        return false;
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            stoppedByUser = true; // read by onDestroy, so it does not get the watchdog to bring the service back
+            ServiceWatchdog.cancel(this);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (running()) return START_STICKY; // already running: starting the service again changes nothing
         try {
             createChannel();
@@ -38,6 +58,7 @@ public class CommandService extends Service implements CommandServer.Listener, S
             acquireLocks();
             Settings.prefs(this).registerOnSharedPreferenceChangeListener(this); // the main-screen buttons apply without a restart
             startTransport();
+            ServiceWatchdog.schedule(this); // belt-and-suspenders: catches kills that START_STICKY misses or an OEM delays
             return START_STICKY; // Android restarts the service if it gets killed
         } catch (Exception e) {
             Log.e(TAG, "Could not start the command transport", e); // e.g. a permission was refused
@@ -103,7 +124,16 @@ public class CommandService extends Service implements CommandServer.Listener, S
         stopTransport();
         releaseLocks();
         stopForeground(true);
+        if (!stoppedByUser) ServiceWatchdog.schedule(this); // in case this onDestroy is itself the kill: the next alarm tick brings the service back
         super.onDestroy();
+    }
+
+    /** Some OEMs kill the whole app (service included) instead of just removing it from Recents.
+     *  Restart right away rather than waiting for the next watchdog tick or for START_STICKY. */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (!stoppedByUser) ServiceWatchdog.start(this);
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override

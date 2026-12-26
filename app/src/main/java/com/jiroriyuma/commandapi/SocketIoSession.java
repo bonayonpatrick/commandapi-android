@@ -118,7 +118,7 @@ final class SocketIoSession {
             // ping is a broadcast query: every device answers it, whatever its "target"
             if ("ping".equals(msg.optString("command"))) {
                 emitChat(new JSONObject().put("command", "ping").put("success", true)
-                        .put("model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL));
+                        .put("model", android.os.Build.MODEL));
                 return; // one reply per ping
             }
             if (!deviceId.equals(msg.optString("target"))) return;

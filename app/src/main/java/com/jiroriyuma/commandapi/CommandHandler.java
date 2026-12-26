@@ -108,7 +108,7 @@ final class CommandHandler {
             response.put("success", false).put("command", command);
             Log.d(TAG, "Command: " + command);
             switch (command) {
-                case "ping":         response.put("model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).put("success", true); break;
+                case "ping":         response.put("model", android.os.Build.MODEL).put("success", true); break;
                 case "rename_file":  response.put("message", renameFile(cmd)).put("success", true); break;
                 case "screen_on":    screenOn(); response.put("success", true); break;
                 case "camera":       saved(response, camera(cmd)); break;

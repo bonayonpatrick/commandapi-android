@@ -1,11 +1,10 @@
 # CommandAPI Android
 
-**Version 0.1.0** &middot; [Release notes](CHANGELOG.md#010---2026-12-22)
+**Version 0.2.0** &middot; [Release notes](CHANGELOG.md#020---2026-12-26)
 
-> **Warning:** This app gives whoever can reach the phone's TCP port, or your Socket.IO relay, control over its camera, microphone, files, Wi-Fi and location. Set `Config.AUTH_TOKEN` (and a relay token) before using it on any network you don't fully trust, and only install it on a phone you own or where the user has clearly agreed to be monitored. This is a 0.1.0 release: expect bugs, and don't rely on it for anything safety-critical.
+> **Warning:** This app gives whoever can reach the phone's TCP port, or your Socket.IO relay, control over its camera, microphone, files, Wi-Fi and location. Set `Config.AUTH_TOKEN` (and a relay token) before using it on any network you don't fully trust, and only install it on a phone you own or where the user has clearly agreed to be monitored. This is a 0.2.0 release: expect bugs, and don't rely on it for anything safety-critical.
 
-An Android app that runs a small TCP server on the phone (port 8080). Send it a one-line JSON command to
-take a photo, record video or audio, play audio, use the torch, or read the battery, volume, RAM, storage, sensors, device info, network, Wi-Fi and Bluetooth.
+An Android app that runs a small TCP server on the phone (port 8080). Send it a one-line JSON command to take a photo, record video or audio, play audio, use the torch, get the current location, or read the battery, volume, RAM, storage, sensors, device info, network, Wi-Fi and Bluetooth.
 
 Android 4.4+.
 
@@ -15,40 +14,40 @@ Android 4.4+.
 2. Open **CommandAPI** and allow Camera and Microphone (plus Notifications on Android 13+). The blank screen is normal.
 3. The notification **Command server running** means the server is on.
 
-There is no stop button (use *Settings > Apps > CommandAPI > Force stop*) and no autostart (open the app again after a reboot).
+Use the **play/stop** icons in the app's action bar to start and stop the server. Stop is final — nothing brings the server back until you press play again or reopen the app. There's no autostart after a reboot (open the app again).
+
+If the system kills the service on its own (low memory, battery manager, swiped from Recents) while it's meant to be running, a watchdog checks every 15 seconds and restarts it. Force-stopping the app from *Settings > Apps > CommandAPI* overrides all of this — Android blocks the app from running anything, the watchdog included, until you open it again.
 
 ## Setup
 
-The app can run in two modes: **TCP** (the default) or **Socket.IO**. Both run the same commands; only how a command reaches the phone differs.
+The app runs in one of two modes — **TCP** (default) or **Socket.IO**. Both run the same commands; only how a command reaches the phone differs.
 
 ### TCP mode (default)
 
-Nothing extra to set up. The phone listens on port **8080** and you connect to it directly from the same network (see [Connect](#connect)).
+Nothing to set up. The phone listens on port **8080** and you connect to it directly over the same network (see [Connect](#connect)).
 
 ### Socket.IO mode (relay server)
 
-Use this when the phone has no address others can reach (e.g. behind carrier-grade NAT) or when you want to send commands from anywhere.
+Use this when the phone has no address others can reach (e.g. behind carrier-grade NAT), or when you want to send commands from anywhere.
 
-1. Deploy the relay server from **[commandapi-socketio-server](https://github.com/bonayonpatrick/commandapi-socketio-server)** — follow that repo's README to run it.
-2. In the app, tap the **Socket.IO** button and enter the relay's address (an `https://` URL is recommended, so the token travels encrypted).
-3. If your relay requires a password, type it in the **Server token** field and press **Save token**. The app then sends `Authorization: Bearer <token>` on every request.
+1. Deploy the relay server from **[commandapi-socketio-server](https://github.com/bonayonpatrick/commandapi-socketio-server)** — follow that repo's README.
+2. In the app, tap **Socket.IO** and enter the relay's address (use `https://` so the token travels encrypted).
+3. If the relay requires a password, enter it in **Server token** and press **Save token**. The app then sends `Authorization: Bearer <token>` on every request.
 4. The app connects out to the relay and answers commands addressed to this device's id.
 
-`AUTH_TOKEN` is **not** checked on the Socket.IO path — the relay token is what protects it.
+`AUTH_TOKEN` is **not** checked on the Socket.IO path — the relay token is what protects it there.
 
 ### WebUI (control both modes)
 
-To control the phone from a browser instead of sending raw JSON, use **[commandapi-webui](https://github.com/bonayonpatrick/commandapi-webui)**. It can talk to the phone over **both Socket.IO and TCP**, so you can drive either transport from one place.
+To control the phone from a browser instead of sending raw JSON, use **[commandapi-webui](https://github.com/bonayonpatrick/commandapi-webui)**. It talks to the phone over both Socket.IO and TCP, so you can drive either transport from one place.
 
-1. Deploy the WebUI from **[commandapi-webui](https://github.com/bonayonpatrick/commandapi-webui)** — follow that repo's README.
-2. Point it at your relay server (for Socket.IO mode) and/or the phone's IP and port `8080` (for TCP mode).
-3. Use the WebUI's controls to send commands
+1. Deploy it, following that repo's README.
+2. Point it at your relay server (Socket.IO) and/or the phone's IP and port `8080` (TCP).
+3. Use its controls to send commands.
 
 ## Connect
 
-The server listens on every network interface of the phone, port **8080**. The notification lists the phone's addresses,
-for example `tun0=10.8.0.2, wlan0=192.168.1.50 | port 8080`. Use the one on the same network as your computer
-(`wlan0` is Wi-Fi, `tun0` is a VPN).
+The server listens on every network interface of the phone, port **8080**. The notification lists the phone's addresses, e.g. `tun0=10.8.0.2, wlan0=192.168.1.50 | port 8080`. Use the one on the same network as your computer (`wlan0` is Wi-Fi, `tun0` is a VPN).
 
 Send **one JSON line ending with a newline**. The phone replies with one JSON object and closes the connection. Quick test:
 
@@ -60,6 +59,7 @@ echo '{"command":"battery_info"}' | nc PHONE_IP 8080
 
 | command | example | in the reply |
 |---|---|---|
+| `ping` | `{"command":"ping"}` | `model` |
 | `camera` | `{"command":"camera","face":"back","flash":false,"exposure":0}` | `filename` |
 | `camera_get_exposure` | `{"command":"camera_get_exposure","face":"back"}` | `message` |
 | `torch` | `{"command":"torch","state":true}` | |
@@ -67,75 +67,89 @@ echo '{"command":"battery_info"}' | nc PHONE_IP 8080
 | `audio_record` | `{"command":"audio_record","duration":10}` | `filename` |
 | `audio_upload` | `{"command":"audio_upload","filename":"hello.mp3"}` then the raw audio bytes | `message` |
 | `audio_play` | `{"command":"audio_play","filename":"hello.mp3"}` | |
-| `list_audio_files` | `{"command":"list_audio_files"}` | `message` |
-| `delete_audio_file` | `{"command":"delete_audio_file","filename":"hello.mp3"}` | `message` |
-| `request_file` | `{"command":"request_file","filename":"camera.jpg"}` or `{"command":"request_file","path":"/storage/emulated/0/DCIM/Camera/a.jpg"}` | the file itself, not JSON (see Files) |
 | `audio_stop` | `{"command":"audio_stop"}` | |
-| `audio_is_playing` | `{"command":"audio_is_playing"}` | `message` |
-| `sensors_read` | `{"command":"sensors_read"}` or `{"command":"sensors_read","sensor":"lsm6dsm_acc","timeout":2000}` | `message` |
-| `device_info` | `{"command":"device_info"}` | `message` |
-| `ip_addresses` | `{"command":"ip_addresses"}` | `message` |
-| `list_files` | `{"command":"list_files"}` or `{"command":"list_files","path":"/storage/emulated/0/Download"}` | `message` |
-| `upload_file` | `{"command":"upload_file","filename":"notes.txt","path":"/storage/emulated/0/Download"}` + the raw file | `message` |
-| `delete_file` | `{"command":"delete_file","path":"/storage/emulated/0/Download/old.zip"}` or `{"command":"delete_file","path":"/storage/emulated/0/Old","recursive":true}` | `message` |
 | `audio_pause` | `{"command":"audio_pause"}` | `message` |
 | `audio_resume` | `{"command":"audio_resume"}` | `message` |
+| `audio_is_playing` | `{"command":"audio_is_playing"}` | `message` |
+| `list_audio_files` | `{"command":"list_audio_files"}` | `message` |
+| `delete_audio_file` | `{"command":"delete_audio_file","filename":"hello.mp3"}` | `message` |
+| `list_files` | `{"command":"list_files"}` or `{"command":"list_files","path":"/storage/emulated/0/Download"}` | `message` |
+| `upload_file` | `{"command":"upload_file","filename":"notes.txt","path":"/storage/emulated/0/Download"}` + the raw file | `message` |
+| `request_file` | `{"command":"request_file","filename":"camera.jpg"}` or `{"command":"request_file","path":"/storage/emulated/0/DCIM/Camera/a.jpg"}` | the file itself, not JSON (see [Files](#files)) |
+| `rename_file` | `{"command":"rename_file","path":"/storage/emulated/0/Download/a.txt","new_name":"b.txt"}` | `message` |
+| `delete_file` | `{"command":"delete_file","path":"/storage/emulated/0/Download/old.zip"}` or `{"command":"delete_file","path":"/storage/emulated/0/Old","recursive":true}` | `message` |
+| `get_location` | `{"command":"get_location"}` | `message` |
+| `sensors_read` | `{"command":"sensors_read"}` or `{"command":"sensors_read","sensor":"lsm6dsm_acc","timeout":2000}` | `message` |
+| `device_info` | `{"command":"device_info"}` | `message` |
+| `system_info` | `{"command":"system_info"}` | `message` |
+| `battery_info` | `{"command":"battery_info"}` | `message` |
+| `ip_addresses` | `{"command":"ip_addresses"}` | `message` |
+| `wifi_scan` | `{"command":"wifi_scan"}` | `message` |
 | `bluetooth_get` | `{"command":"bluetooth_get"}` | `message` |
 | `bluetooth_set` | `{"command":"bluetooth_set","state":true}` | `message` |
 | `bluetooth_scan` | `{"command":"bluetooth_scan","duration":8}` | `message` |
-| `wifi_scan` | `{"command":"wifi_scan"}` | `message` |
-| `ping` | `{"command":"ping"}` | `model` |
-| `rename_file` | `{"command":"rename_file","path":"/storage/emulated/0/Download/a.txt","new_name":"b.txt"}` | `message` |
-| `screen_on` | `{"command":"screen_on"}` | |
-| `get_location` | `{"command":"get_location"}` | `message` |
-| `battery_info` | `{"command":"battery_info"}` | `message` |
-| `system_info` | `{"command":"system_info"}` | `message` |
 | `volume_get` | `{"command":"volume_get"}` | `message` |
 | `volume_set` | `{"command":"volume_set","percent":50}` or `{"command":"volume_set","level":10}` | `message` |
+| `screen_on` | `{"command":"screen_on"}` | |
 
-- `upload_file` and `audio_upload` accept an optional `size` (bytes); a shorter or longer upload is rejected.
+### Camera, video & audio capture
+
 - `face` is `"back"` (default) or `"front"`. `flash` and `exposure` are optional.
-- `camera_get_exposure` returns the range accepted by `exposure` in `camera`: `{"min":-12,"max":12,"step":0.1666}`. `step` is the EV size of one unit.
-  It switches the torch off, because it shares the camera.
-- `duration` is in seconds (1 - 300). The reply arrives after the recording ends, so use a client timeout longer than that.
-- `torch`: `success` is `false` if the phone has no torch, or if you switch it off when it was not on.
-  A `camera` or `video_record` command switches the torch off, because they share the camera.
-- **Audio files** live in their own folder, `audio_play`, inside the app's private cache folder. The `audio_*` commands only ever use that folder, never the rest of the phone's storage; only `list_files`, `upload_file`, `request_file` and `delete_file` reach all files. `filename` is always a plain name (no folders).
-- `audio_upload` sends an audio file from your computer to the phone and saves it in the audio folder, without playing it: `filename` is required. Send the audio right after the JSON line, then close your sending side to end the upload (max 32 MB).
-  An existing file with that name is replaced. `message` returns `filename` and `size`.
-- `audio_play` plays a file from the audio folder and uploads nothing. If the file is not there, the reply is `success:false` with `Audio file not found: ...`.
-- `list_audio_files` lists the audio files present: `message` has `count` and `files`, each with `name`, `size` (bytes) and `modified` (epoch millis).
-- `delete_audio_file` deletes one file from the audio folder (it stops playback first). If the file is not there, the reply is `success:false` with `Audio file not found: ...`.
-- `audio_stop` stops the clip `audio_play` is playing. It also succeeds when nothing is playing.
-- `audio_is_playing` tells what the player is doing: `{"state":"playing","playing":true,"paused":false,"stopped":false}`. `state` is `playing`, `paused` (after `audio_pause`), `loading` (the clip is still being prepared; all three booleans are `false`) or `stopped` (nothing is playing: never started, stopped with `audio_stop`, or the clip finished).
-- `sensors_read` returns the **current values** of the sensors. To read just one, give its name or type in `sensor` (`name` and `type` mean the same): `{"command":"sensors_read","sensor":"lsm6dsm_acc"}` or `"sensor":"android.sensor.light"`.
-  An exact name or type reads only that sensor; a part of one (`accelerometer`, `light`, `proximity`) reads every sensor that contains it. Without `sensor`, all sensors are read and the reply is a few KB, so read until the phone closes the connection.
-  `timeout` is how long to wait for readings in milliseconds (default 2000, 200 - 8000). Each sensor gives `name`, `type`, `values` and `accuracy`. `values` are the sensor's own numbers, for example x, y, z in m/s² (accelerometer),
-  µT (magnetic field), rad/s (gyroscope), lux (light) or cm (proximity). A sensor that did not report in time has `"values":null`; if it was skipped or refused to start, `error` says why (for example it needs a permission the app does not have).
-  If **no** sensor reported within `timeout`, the command fails (`success:false`, `message` says "No sensor responded ..."). The whole command is also capped at 10 seconds: if the phone's sensor service hangs, you get `success:false` with "The sensors did not respond within 10 seconds" instead of never getting an answer.
-- `device_info` returns manufacturer, brand, model, Android version/SDK, screen size and density, and uptime in milliseconds.
-- `ip_addresses` lists every non-loopback IP address the phone currently has, across Wi-Fi, mobile data and VPN, each tagged with its interface name and whether it's IPv4 or IPv6. The last entry has the interface name `public`: the network's public IP as seen by the internet (from `https://api.ipify.org`, IPv4 only). It is left out when the phone is offline, and the command can take up to ~5 seconds longer then.
-- `list_files` lists a folder anywhere on the phone. `path` is an absolute folder such as `/storage/emulated/0/Download`; without it, the app's cache folder is listed
-  (what `camera`, `video_record` and `audio_record` save into). `message` has `path` (the folder listed), `parent` (`null` at `/`), `root` (the phone's shared storage, `/storage/emulated/0` on most phones, a good place to start),
-  `count` and `files`: each with `name`, `size` (bytes), `modified` (epoch millis) and `directory` (`true` for a subfolder; folders come first).
-- `upload_file` sends a file from your computer to the phone and saves it there: `filename` is required and must be a plain name. `path` is the folder on the phone to save it in
-  (any folder, created if missing; without it the cache folder). Send the file right after the JSON line, then close your sending side to end it (max 32 MB). An existing file with that name is replaced. It does not play it.
-  `message` returns `path` (where it was saved) and `size`.
-- `delete_file` deletes a file or a folder anywhere on the phone: `path` (or `filename`) is an absolute path, or a plain name in the cache folder. An empty folder is deleted as it is; a folder with something inside is only deleted with `"recursive":true`, which removes everything in it (there is no undo). Symbolic links are deleted, not followed, and `/` and the phone's storage root are refused. `message` returns `path`, `directory` and `deleted` (how many files and folders were removed).
-- `audio_pause` and `audio_resume` pause and resume the clip `audio_play` started. Each returns `{"changed":true}` if it actually did something, `{"changed":false}` if there was nothing to pause/resume.
-- `bluetooth_get` tells whether Bluetooth is on: `{"supported":true,"enabled":true,"state":"ON"}`. `state` is `ON`, `OFF`, `TURNING_ON` or `TURNING_OFF` (`NO_ADAPTER` if the phone has no Bluetooth). On Android 12+ it needs the Nearby devices permission the app already asks for.
-- `bluetooth_set` takes `state` (true/false). **On Android 13 and later this normally fails** — Google stopped letting ordinary apps flip Bluetooth without the user tapping the system prompt, so expect `success:false` with an explanatory message on recent phones.
-- `bluetooth_scan` takes an optional `duration` in seconds (default 8) and returns the nearby devices it found: `name` (may be `null` if the device hides it), `address`, `bonded` and `rssiDbm`. Bluetooth must already be on.
-- `wifi_scan` returns the nearby Wi-Fi networks: `ssid`, `bssid` (the access point's MAC address), `levelDbm`, `frequencyMHz`, `capabilities` and `wps` (true if the capabilities string advertises WPS). Wi-Fi must already be on, and this needs location permission (that's an Android restriction on scan results, not something this app adds). Android also throttles how often an app can actually trigger a new scan, so results can be a few seconds stale.
-- `request_file` downloads a file from the phone: `filename` (a plain cache-folder name, or an absolute path) or `path` (an absolute path to any file on the phone). See Files.
-  Over Socket.IO the phone uploads the file to the relay's `/upload`, and the reply's `filename` is the name the server stored it under (it adds a random prefix): use that name for `/download/<filename>`. The phone's own file name is in `local_filename`. `audio_upload` and `upload_file` take the server's name in `filename` the same way, and the file is saved on the phone under that name. Failures report the server's own message (wrong token, file too large, extension not allowed).
-  **Stall timeout.** Over Socket.IO, if a transfer goes 20 seconds without a single byte moving (or, for a download, without even a response from the relay), the phone cancels it instead of hanging. The error is `"Upload stalled: no progress for 20s"` or `"Download stalled: no progress for 20s"`. This only catches a stalled connection — a transfer that is simply slow but still trickling data is not cut off by it.
-- `volume_set` takes `percent` (0 - 100) or `level` (the phone's own steps).
-- Requests are handled one at a time. A client that stays silent for 15 seconds is dropped, and so is one that stops reading a download.
+- `camera_get_exposure` returns the range accepted by `exposure` in `camera`: `{"min":-12,"max":12,"step":0.1666}`. `step` is the EV size of one unit. It switches the torch off, since it shares the camera.
+- `duration` (for `video_record`, `audio_record`) is in seconds, 1–300. The reply arrives after recording ends, so use a client timeout longer than that.
+- `torch`: `success` is `false` if the phone has no torch, or you switch it off when it wasn't on. A `camera` or `video_record` command switches the torch off, since they share the camera.
+- Captured files are saved in the app's private cache folder as `camera.jpg`, `video.mp4` and `recording.m4a` — each new capture replaces the previous one, and Android can clear this folder when storage runs low. Download them with `request_file` (see [Files](#files)); they aren't sent back directly.
+
+### Audio playback
+
+Audio files live in their own folder (`audio_play`) inside the app's private cache. The `audio_*` commands only ever touch that folder — never the rest of the phone's storage. `filename` is always a plain name (no folders).
+
+- `audio_upload` sends an audio file from your computer to the phone and saves it in the audio folder, without playing it: `filename` is required. Send the audio right after the JSON line, then close your sending side to end the upload (max 32 MB). An existing file with that name is replaced. `message` returns `filename` and `size`.
+- `audio_play` plays a file from the audio folder; it uploads nothing. If the file isn't there: `success:false`, `"Audio file not found: ..."`.
+- `audio_stop` stops the current clip. Succeeds even if nothing is playing.
+- `audio_pause` / `audio_resume` pause and resume the current clip. Each returns `{"changed":true}` if it did something, `{"changed":false}` if there was nothing to pause/resume.
+- `audio_is_playing` reports player state: `{"state":"playing","playing":true,"paused":false,"stopped":false}`. `state` is `playing`, `paused` (after `audio_pause`), `loading` (clip still preparing — all three booleans `false`), or `stopped` (nothing playing: never started, stopped, or finished).
+- `list_audio_files` lists files in the audio folder: `message` has `count` and `files`, each with `name`, `size` (bytes) and `modified` (epoch millis).
+- `delete_audio_file` deletes one file from the audio folder (stopping playback first if needed). If not found: `success:false`, `"Audio file not found: ..."`.
+
+### Files (anywhere on the phone)
+
+- `list_files` lists a folder anywhere on the phone. `path` is an absolute folder, e.g. `/storage/emulated/0/Download`; without it, the app's cache folder is listed. `message` has `path`, `parent` (`null` at `/`), `root` (the phone's shared storage, usually `/storage/emulated/0` — a good place to start), `count` and `files` (each with `name`, `size`, `modified`, `directory` — folders listed first).
+- `upload_file` sends a file from your computer and saves it on the phone: `filename` is required (plain name). `path` is the destination folder (created if missing; defaults to the cache folder). Send the file right after the JSON line, then close your sending side to end it (max 32 MB). An existing file with that name is replaced. `message` returns `path` and `size`.
+- `upload_file` and `audio_upload` accept an optional `size` (bytes); if what arrives doesn't match, the upload is rejected with `"Incomplete upload: got X of Y bytes"` and the partial file is discarded.
+- `request_file` downloads a file: `filename` (a plain cache-folder name, or an absolute path) or `path` (absolute path to any file). See [Files](#files) below for the wire format.
+  - Over Socket.IO, the phone uploads the file to the relay's `/upload`; the reply's `filename` is the server-stored name (with a random prefix) — use that for `/download/<filename>`. The phone's own name is in `local_filename`. `audio_upload` / `upload_file` take the server's name in `filename` the same way. Failures report the relay's own message (wrong token, file too large, extension not allowed).
+  - **Stall timeout.** Over Socket.IO, if a transfer goes 60 seconds without a byte moving (or, for a download, without even a response from the relay), the phone cancels it: `"Upload stalled: no progress for 60s"` / `"Download stalled: no progress for 60s"`. A transfer that's merely slow but still trickling data isn't cut off.
+- `rename_file` renames a file or folder in place: `path` (the item) and `new_name` (a plain name, no folders). Fails if the source doesn't exist or the new name is already taken.
+- `delete_file` deletes a file or folder anywhere on the phone: `path` (or `filename`) is an absolute path, or a plain name in the cache folder. An empty folder deletes as-is; a non-empty one needs `"recursive":true` (removes everything inside — no undo). Symlinks are deleted, not followed; `/` and the storage root are refused. `message` returns `path`, `directory` and `deleted` (count of files/folders removed).
+
+### Location & network
+
+- `get_location` waits up to 10 seconds for a fresh fix from each enabled provider (falling back to its last known one), and returns `message.locations`: an array with `provider`, `fresh` (true if just obtained), `latitude`, `longitude`, `time` (epoch millis), `ageSeconds`, and — when available — `accuracyMeters`, `altitudeMeters`, `speedMps`, `bearingDegrees`. Needs location permission and location services on; fails with `"No location yet: try again near a window or outdoors"` if nothing comes back.
+- `ip_addresses` lists every non-loopback IP address the phone currently has — Wi-Fi, mobile data and VPN — each tagged with interface name and IPv4/IPv6. The last entry, interface `public`, is the network's public IP as seen from the internet (via `https://api.ipify.org`, IPv4 only); it's omitted when offline, which can add ~5 seconds to the command.
+- `wifi_scan` returns nearby Wi-Fi networks: `ssid`, `bssid` (access point MAC), `levelDbm`, `frequencyMHz`, `capabilities`, `wps` (true if capabilities advertise WPS). Wi-Fi must be on; this needs location permission (an Android restriction on scan results, not added by this app). Android also throttles how often an app can trigger a new scan, so results can be a few seconds stale.
+- `bluetooth_get` reports whether Bluetooth is on: `{"supported":true,"enabled":true,"state":"ON"}`. `state` is `ON`, `OFF`, `TURNING_ON`, `TURNING_OFF` (`NO_ADAPTER` if unsupported). Needs the Nearby devices permission on Android 12+ (already requested by the app).
+- `bluetooth_set` takes `state` (true/false). **Normally fails on Android 13+** — Google no longer lets ordinary apps toggle Bluetooth without a user tap, so expect `success:false` with an explanatory message on recent phones.
+- `bluetooth_scan` takes an optional `duration` in seconds (default 8); returns nearby devices found: `name` (may be `null`), `address`, `bonded`, `rssiDbm`. Bluetooth must already be on.
+
+### Sensors & device state
+
+- `sensors_read` returns **current values** of the sensors. To read just one, give its name or type in `sensor` (`name`/`type` are interchangeable): `{"command":"sensors_read","sensor":"lsm6dsm_acc"}` or `"sensor":"android.sensor.light"`. An exact name/type reads only that sensor; a partial match (`accelerometer`, `light`, `proximity`) reads every sensor containing it. Without `sensor`, every sensor is read and the reply runs a few KB, so read until the phone closes the connection.
+  `timeout` (ms, default 2000, 200–8000) is how long to wait for readings. Each sensor gives `name`, `type`, `values`, `accuracy`. `values` use the sensor's own units — x/y/z in m/s² (accelerometer), µT (magnetic field), rad/s (gyroscope), lux (light), cm (proximity). A sensor that didn't report in time has `"values":null`; if skipped or refused to start, `error` explains why (e.g. missing permission).
+  If **no** sensor reports within `timeout`: `success:false`, `"No sensor responded ..."`. The whole command is also capped at 10 seconds — a hung sensor service returns `success:false`, `"The sensors did not respond within 10 seconds"`, instead of hanging forever.
+- `device_info` returns manufacturer, brand, model, Android version/SDK, screen size/density, uptime (ms).
+- `system_info` returns `ram` and `storage`, each with `totalBytes`, `usedBytes`, `freeBytes`, `percent` used (`storage` is the internal data partition). `ram` also has `lowMemory` (`true` when Android considers memory low). If either can't be read: `success:false` with an `error` text.
+- `battery_info` — see the example reply below.
+- `volume_get` / `volume_set` — `volume_set` takes `percent` (0–100) or `level` (the phone's own steps).
+- `screen_on` wakes the screen (no reply fields).
+
+### General
+
+- Requests are handled one at a time. A client silent for 15 seconds is dropped, as is one that stops reading a download.
 
 ## Reply
 
-Every command except `request_file` gets one JSON object back. It has no trailing newline, so read until the phone closes the connection.
+Every command except `request_file` gets one JSON object back, with no trailing newline — read until the phone closes the connection.
 
 ```json
 {"success":true,"command":"camera","filename":"camera.jpg","filesize":48213}
@@ -143,9 +157,8 @@ Every command except `request_file` gets one JSON object back. It has no trailin
 
 - `success`: `true` if the command worked.
 - `command`: the command you sent.
-- `filename`: for `camera`, `video_record` and `audio_record`, the file that was saved on the phone. Download it with `request_file` (see Files).
-- `filesize`: for the same three commands, the size of the saved file in bytes.
-- `message`: the details for `battery_info`, `camera_get_exposure`, `audio_is_playing`, `system_info`, `device_info`, `ip_addresses`, `list_files`, `audio_pause`, `audio_resume`, `bluetooth_scan`, `bluetooth_set`, `wifi_scan`, `volume_get` and `volume_set`, or the error text when a command fails.
+- `filename` / `filesize`: for `camera`, `video_record`, `audio_record` — the saved file's name and size in bytes. Download it with `request_file`.
+- `message`: result details (for `camera_get_exposure`, `audio_is_playing`, `list_files`, `audio_pause`/`resume`, `bluetooth_*`, `wifi_scan`, `volume_get`/`set`, `battery_info`, `system_info`, `device_info`, `ip_addresses`, `get_location`, `rename_file`, etc.), or the error text when a command fails.
 
 More examples:
 
@@ -154,45 +167,36 @@ More examples:
 {"success":false,"command":"camera"}
 {"success":false,"command":"audio_play","message":"Audio file not found: hello.mp3"}
 {"success":false,"command":"does_not_exist"}
+{"success":true,"command":"ping","model":"Pixel 7 Pro"}
 {"success":true,"command":"volume_set","message":{"stream":"music","requested":10,"applied":10,"actual":10,"max":15,"percent":66.66666666666667,"success":true}}
 {"success":true,"command":"battery_info","message":{"level":87,"levelRaw":87,"scale":100,"status":"CHARGING","statusCode":2,"charging":true,"plugged":{"usb":false,"ac":true,"wireless":false},"health":"GOOD","healthCode":2,"temperatureC":29.5,"temperatureRaw":295,"voltageMv":4120,"currentRaw":512000,"currentMa":512,"technology":"Li-ion","present":true}}
 ```
 
-In `system_info`, `ram` and `storage` each give `totalBytes`, `usedBytes`, `freeBytes` and `percent` used (`storage` is the internal data partition).
-`ram` also has `lowMemory`, which is `true` when Android considers memory low. If one of them cannot be read, it holds `success: false` and an `error` text.
+For `volume_set`/`volume_get`, `success` inside `message` is `false` (with an `error` text) when Android didn't apply the volume. In `battery_info`, `currentMa` is current in milliamps and `currentRaw` the phone's own number — both `null` if unreported, and some brands flip the sign.
 
-For `volume_set` and `volume_get`, `success` inside `message` is `false` (with an `error` text) when Android did not apply the volume.
-In `battery_info`, `currentMa` is the battery current in milliamps and `currentRaw` is the phone's own number. Both are `null` if the
-phone does not report it, and some brands flip the sign.
+A wrong or missing `token` gets a JSON reply (`{"success":false,"message":"Missing or wrong token"}`) and invalid JSON gets `{"success":false,"message":"Invalid JSON"}` — both close the connection right after. The phone sends **no reply at all** (just closes the connection) if the request has no `command`, is over 4096 bytes, takes more than 10 seconds to arrive, or is a `request_file` without `filename`/`path`.
 
-The phone sends **no reply at all** (it just closes the connection) if the request is not valid JSON, has no `command`,
-is longer than 4096 bytes or takes more than 10 seconds to arrive, has a wrong `token`, or is a `request_file` without a `filename` or `path`.
+## Files — all-storage access
 
-## Files
+`list_files`, `upload_file` and `request_file` work on the whole phone (not just the cache folder) once storage access is granted:
 
-**Access to all files.** `list_files`, `upload_file` and `request_file` work on the whole phone when the app has storage access, not only in its cache folder:
+- Android 11+: on first launch the app opens **Allow access to manage all files** — switch it on for CommandAPI. Until then, only the cache folder works.
+- Android 6–10: allow the **Storage** permission when prompted.
+- Android 4.4–5.1: granted automatically at install.
 
-- Android 11 and later: when the app starts it opens the Settings screen **Allow access to manage all files**; switch it on for CommandAPI. Until then only the cache folder works.
-- Android 6 - 10: allow the **Storage** permission when the app asks.
-- Android 4.4 - 5.1: nothing to do, it is granted at install.
+Use absolute paths (`/storage/emulated/0/...`). Android still blocks other apps' private folders (`/data/data/...`) and, on Android 11+, `/storage/emulated/0/Android/data` and `Android/obb`.
 
-Use absolute paths (`/storage/emulated/0/...`). Android itself still blocks other apps' private folders (`/data/data/...`) and, on Android 11+, `/storage/emulated/0/Android/data` and `Android/obb`.
+**`request_file` wire format** (not JSON):
 
-`camera`, `video_record` and `audio_record` do not send the file back. They save it in the app's private cache folder on the phone
-as `camera.jpg`, `video.mp4` and `recording.m4a`, and each new one replaces the previous one. Android can also clear that folder
-when storage runs low.
-
-Use `request_file` to download one. Its reply is **not JSON**:
-
-- The phone first sends **one status byte**: `0x01` if the file was found, `0x00` if it was not found (or is a folder, or the name is not a plain file name such as `camera.jpg`).
-- After `0x01` the **raw file bytes** follow, then the phone closes the connection. There is no length, so read until it closes.
-- The file stays on the phone. Other requests wait while a big file downloads.
+1. One status byte: `0x01` found, `0x00` not found (or it's a folder, or the name isn't a plain file name).
+2. After `0x01`, the raw file bytes follow, then the phone closes the connection — no length prefix, so read until it closes.
+3. The file stays on the phone. Other requests wait while a large file downloads.
 
 ```bash
 echo '{"command":"request_file","filename":"camera.jpg"}' | nc PHONE_IP 8080 | tail -c +2 > photo.jpg
 ```
 
-`tail -c +2` drops the status byte. The Python example below checks it instead.
+`tail -c +2` drops the status byte (the Python example below checks it instead).
 
 ## Python
 
@@ -242,26 +246,19 @@ send("volume_set", percent=50)
 
 ## Settings
 
-In `app/src/main/java/com/example/commandapi/Config.java`:
+In `app/src/main/java/com/jiroriyuma/commandapi/Config.java`:
 
-- `USE_SOCKET_IO`: the default of the **Socket.IO** button on the app's main screen, used until the button is first pressed. `false` (default) runs the local TCP server below. `true` instead connects out to a Socket.IO relay
-  (the server URL field on the main screen; `SOCKET_IO_ADDRESS` in `Config.java` is only the default until you save one) and answers commands addressed to this device's id — useful when the phone has no address
-  others can reach, e.g. behind carrier-grade NAT. Both transports run the same commands and share the same fixes;
-  only how a command reaches the phone differs. The button switches transport at once, without restarting the app, and is remembered across restarts. `AUTH_TOKEN` below is not checked on the Socket.IO path.
-- `PORT`: `8080` (TCP transport only).
-- **Server token (Socket.IO relay password).** If the relay only accepts `Authorization: Bearer <token>`, type the token in the **Server token** field on the main screen and press **Save token**. The field hides what you typed, like a password.
-  The app then sends `Authorization: Bearer <token>` when it connects to the relay and on every file upload and download. Saving reconnects at once. Leave it empty if the relay has no password. Use an `https://` address: with `http://` the token travels unencrypted.
-  This is separate from `AUTH_TOKEN` below, which protects the TCP server.
-- `AUTH_TOKEN`: set a secret and send `"token":"..."` with every command. Empty means no protection. (TCP transport only.)
-- `KEEP_CPU_AWAKE`: the default of the **Keep CPU awake** button on the app's main screen, used until the button is first pressed.
-  OFF lets the CPU sleep when idle to save battery, but with the screen off the phone may answer late or not at all. Turn it ON if the
-  phone must always answer. The button takes effect at once, without restarting the server, and is remembered across restarts.
-- `TORCH_TIMEOUT_MS`: the torch switches itself off after this long (10 minutes). `0` means never.
-- `MAX_RECORD_SECONDS`: `300`.
-- `PREVIEW_SETTLE_MS`: `500`. Raise it if photos come out dark.
+| Setting | Meaning |
+|---|---|
+| `USE_SOCKET_IO` | Default transport until the **Socket.IO** button on the main screen is first pressed. `false` (default): local TCP server. `true`: connects out to a Socket.IO relay (URL saved from the main screen; `SOCKET_IO_ADDRESS` here is just the initial default) and answers commands addressed to this device's id — useful behind carrier-grade NAT. Both transports run the same commands and share the same fixes. The button switches transport instantly, without restarting the app, and is remembered across restarts. `AUTH_TOKEN` is not checked on this path. |
+| `PORT` | `8080` (TCP transport only). |
+| Server token (Socket.IO) | If the relay requires `Authorization: Bearer <token>`, enter it in **Server token** on the main screen and press **Save token** (the field hides input like a password). Sent on every relay connection, upload and download; saving reconnects immediately. Leave empty if the relay has no password. Use `https://` — over `http://` the token is unencrypted. Separate from `AUTH_TOKEN` below. |
+| `AUTH_TOKEN` | Secret for the TCP server; send `"token":"..."` with every command. Empty = no protection. (TCP transport only.) |
+| `KEEP_CPU_AWAKE` | Default of the **Keep CPU awake** button. OFF lets the CPU sleep when idle (saves battery, but the phone may answer late or not at all with the screen off). ON keeps it responsive. Takes effect instantly, without restarting the server, and is remembered across restarts. |
+| `TORCH_TIMEOUT_MS` | Torch auto-off delay (default 10 minutes). `0` = never. |
+| `MAX_RECORD_SECONDS` | `300`. |
+| `PREVIEW_SETTLE_MS` | `500` — raise this if photos come out dark. |
 
 ## Security
 
-The server listens on every interface (Wi-Fi, VPN, mobile data, hotspot). Unless you set `AUTH_TOKEN`, anyone who can reach the phone
-can use its camera and microphone, and download the photos, videos and recordings it saved. The connection is plain TCP (the token is not encrypted either), so use a trusted network or a VPN.
-Keep the notification visible, and only record people who know about it.
+The server listens on every interface (Wi-Fi, VPN, mobile data, hotspot). Unless you set `AUTH_TOKEN`, anyone who can reach the phone can use its camera and microphone, read its location, and download the photos, videos and recordings it saved. The connection is plain TCP — the token travels unencrypted too — so use a trusted network or a VPN. Keep the notification visible, and only record people who know about it.

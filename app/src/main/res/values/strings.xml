@@ -8,6 +8,9 @@
     <string name="use_socket_io_hint">ON: connects out to the Socket.IO relay, for when the phone has no address others can reach. OFF: runs the local TCP server on the network. Switching takes effect at once.</string>
     <string name="socket_io_url_hint">Socket.IO server URL (https://...)</string>
     <string name="socket_io_url_save">Save server URL</string>
+    <string name="action_play">Start server</string>
+    <string name="action_stop">Stop server</string>
+    <string name="server_stopped">Command server stopped</string>
     <string name="socket_io_url_saved">Server URL saved</string>
     <string name="socket_io_url_invalid">Must start with http:// or https://</string>
     <string name="auth_token_hint">Password (token) of the Socket.IO server. It is sent as Authorization: Bearer ... Leave empty if the server has no password.</string>
